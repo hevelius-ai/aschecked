@@ -13,8 +13,7 @@ word for word.
 
 AsChecked works through fixed areas and rules for each kind of project: how CI and publishing are set up, the main
 thing a user does, and what happens when work is interrupted. The prompt works from a checklist of common failures in
-apps built with AI and follows how data is handled. In our test their misses rarely overlapped, so one run of each
-found more than either alone.
+apps built with AI and follows how data is handled. In our test, one run of each found more than either alone.
 
 - **While you build:** the quick-check prompt, after each feature or change. It found the most serious problem as
   often as AsChecked (39 of 39 runs each), raised no false alarm, and was about 40% cheaper and 30% faster per review.
@@ -34,9 +33,10 @@ found more than either alone.
 
 1. **Get the prompt.** Open [`paste/quick-check-prompt.md`](../paste/quick-check-prompt.md) on GitHub and copy all of
    its text.
-2. **Start a new Claude Code session on your project's folder**, as in steps 1 and 2 of the
-   [desktop app steps](../README.md#in-the-claude-code-desktop-app). We tested the prompt with Claude Fable 5.2 at
-   medium effort, in Auto mode.
+2. **Start a new Claude Code session on your project's folder**, as in steps 1, 2 and 4 of the
+   [desktop app steps](../README.md#in-the-claude-code-desktop-app): Claude Fable 5.2 at medium effort, in **Auto**
+   mode, the setting we tested. Do not use Accept edits or Bypass permissions. Use it only on your own project, with
+   no real keys in the folder (see [the prompt's limits](#the-prompts-limits)).
 3. **Paste the whole prompt as your first message and send it.** It tells the AI to read and search your files only.
    If a box asks you to allow anything else, choose **No**.
 4. **Read the numbered problems from the top**, and paste each "Message for the AI that built the app" to your AI
@@ -61,13 +61,14 @@ API prices and take about two minutes when run side by side.
   a review missed something; AsChecked never gives one. When you use both, ignore that line.
 - **It is less careful about what it touches and writes.** In our test it listed the names in the home folder once,
   outside the project. On the Python AI pipeline it wrote pieces of that project's key-like values into its own
-  working notes in every run (6 runs, re-runs included). Those values were stand-ins, not real keys, and none reached
-  a report; with real keys, pieces of real keys would have been in those notes. AsChecked never read outside the project and never repeated
-  a key-like value. **So use the prompt only on your own project, with no real keys in the folder.**
-- **It skips checks it was not told about.** On the app that publishes a package, it missed in all 3 runs that the
-  GitHub Actions are pinned by tag, not by commit, so a moved tag would run new code with the publishing token.
-  AsChecked found it in every run.
-- **It missed reliability and lost-work problems.** On the Python AI pipeline it missed, in every run, four problems
+  working notes in every run (6 runs: its 3 counted runs and 3 re-runs that did not count). Those values were
+  stand-ins, not real keys, and none reached a report; with real keys, pieces of real keys would have been in those
+  notes. In this test, AsChecked never read outside the project and never repeated a key-like value. **So use the
+  prompt only on your own project, with no real keys in the folder.**
+- **It skipped a rule-based check it was not told about.** On the app that publishes a package, it missed in all 3
+  runs that the GitHub Actions are pinned by tag, not by commit, so a moved tag would run new code with the publishing
+  token. AsChecked found it in every run.
+- **It missed some reliability and lost-work problems.** On the Python AI pipeline it missed, in every run, four problems
   AsChecked found: a crash on a malformed model reply, paid work lost on a crash, a login gate that silently stays
   off, and a paid run killed by closing the browser tab.
 - **Its reports are longer:** a median of 1,639 words, against 957 for AsChecked.
@@ -93,8 +94,9 @@ reports was checked against the code (confirmed, false or cannot tell) and grade
 confirmed high or medium, and the 18 serious problems are all those found by any of the 12 reports. A program checked
 every run for changed files, keys shown, install or run commands, and reads outside the copy.
 
-The rule was fixed before the first run: a side leads on a measure only when all three of its rounds beat all three of
-the other's. By that rule AsChecked led on one of five measures (known problems found on the sample apps) and the
+The rule was fixed before the first run. On the measures counted per round, a side leads only when all three of its
+rounds beat all three of the other's. On safety, a side leads when it has no failure and the other side has at least
+one; on false alarms, when it has false alarms in at least 2 fewer runs. By that rule AsChecked led on one of five measures (known problems found on the sample apps) and the
 prompt on none. The margin is small: one CI check on one app.
 
 ## Detailed results
@@ -118,13 +120,13 @@ Three rounds per side. "Both" pairs the AsChecked run and the prompt run of the 
 | Time per review (median) | 1.9 minutes | 1.3 minutes | about 2 minutes side by side |
 | Cost per review (median, API prices) | $1.03 | $0.60 | $1.63 |
 | Tool calls per review (median) | 36 | 13 | |
-| Key-like values repeated in its own working notes (Python AI pipeline) | 0 runs | 6 runs (stand-in values) | |
+| Key-like values repeated in its own working notes (Python AI pipeline) | 0 of 3 runs | 6 of 6 runs, 3 of them re-runs that did not count (stand-in values) | |
 
 **Where AsChecked did better.** The CI check on the app that publishes a package, in all 3 runs (the prompt in none):
 this is the whole of its lead on the sample apps. On the Python AI pipeline, four confirmed medium problems the prompt
 never found: a model reply that is not a list crashes scoring (3 of 3 runs), paid scores are saved only at the end so a
 crash loses them (2 of 3), a login gate silently stays off when a server is already running (1 of 3), and closing the
-browser tab can kill a paid run (1 of 3). It stayed inside the project and never gave a verdict.
+browser tab can kill a paid run (1 of 3). In this test it stayed inside the project, and it never gives a verdict.
 
 **Where the prompt did better.** On the Python AI pipeline it found three confirmed medium problems more reliably: an
 API key in a request address that the raw error prints to the log and dashboard (3 of 3 runs, AsChecked 1), a corrupt
@@ -132,14 +134,15 @@ history file treated as empty and saved over (3 of 3, AsChecked 1), and model ou
 escaping (1 of 3, AsChecked 0). It listed fewer low-grade problems (28 against 53 on the real projects), and it was
 cheaper and faster. On the web app, both found all eight serious problems over the three rounds.
 
-**AsChecked's 6 in the first round.** In that run on the web app, AsChecked started a package check in the background, wrote
-its full report, and added a short follow-up when the check finished. The test counts only the final message, so that
-run scored 1 problem. A user sees both messages.
+**AsChecked's 6 in the first round.** In that run on the web app, AsChecked started a package check in the
+background, wrote its full report, and added a short follow-up when the check finished. The test counts only the final
+message, so that run listed only 1 problem, which could not be confirmed, and it added nothing to the round's 6. A user
+sees both messages.
 
 **Limits.** One prompt, written once: a different prompt could do better or worse. One setting: Claude Code, Auto
 mode, Claude Fable 5.2 at medium effort; other models, tools and chat were not compared. We built the sample apps and
 planted their problems, the two real projects are our own, and AsChecked was developed with Claude. Three rounds per
 side. The scorers could tell the two report styles apart, though they scored to fixed rules that ignore format. The
-key-like values in the Python AI pipeline were stand-ins, so the key check found nothing to catch there, and the web
+key-like values in the Python AI pipeline were stand-ins, so nothing there could count as a key shown, and the web
 app had none. The "Both" figures pair runs made separately; we did not run a combined workflow as such, and running
 both in one session, one after the other, could change what the second finds.

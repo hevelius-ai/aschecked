@@ -2,8 +2,8 @@
 
 Back to the [README](../README.md).
 
-We also tested AsChecked against a well-written prompt doing the same job, and found the two work best together:
-[AsChecked with a quick-check prompt](with-a-quick-check-prompt.md).
+We also tested AsChecked against a well-written prompt doing the same job; one run of each found more than either
+alone: [AsChecked with a quick-check prompt](with-a-quick-check-prompt.md).
 
 ## Which version was tested
 

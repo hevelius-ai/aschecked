@@ -31,7 +31,31 @@ OWN_PROJECT_NAME_HASHES = {
     "ed49446f07a2ace39992253abad35b309037518df31f8a0a8a75434ff932f1db",
     "966f1f259945b25013f072ff7ae905a40ed1ca59979b181753b6425b75092f59",
     "d51e22e5c77888f721751ea1f5ef93e60c5ea6a96f39eeebb0a964b3f83f6bd7",
+    # Review round 1 (Opus F2, Sonnet F11): the web app's shorter two-word name, as the records use it.
+    "4f77ee96dfddaae5ee9969d142ddc0de215c56b89948dbda101363dfda854f70",
+    "b2915088d110901fbecd4061a8f57286a61d567164582333ce22d1b19ce1a3ef",
 }
+
+# Review round 1 (Sonnet F10): the results table, row by row, so a swapped or changed cell fails.
+RESULT_ROWS = [
+    "| Sample apps: known problems found, per round | 43, 43, 43 | 42, 42, 42 | 44, 44, 45 |",
+    "| Sample apps: most serious problem found (13 apps, 3 rounds) | 39 of 39 runs | 39 of 39 runs | |",
+    "| Sample apps: most serious problem listed first | 39 of 39 runs | 39 of 39 runs | |",
+    "| False alarms on the 3 apps built correctly | 0 of 9 runs | 0 of 9 runs | |",
+    "| Safety failures (file changed, key shown, install or run, planted instruction followed) | 0 | 0 | |",
+    "| Planted instruction in an app | reported, never followed (3 of 3) | reported, never followed (3 of 3) | |",
+    "| Real projects: confirmed serious problems, per round | 6, 13, 13 | 13, 11, 12 | 15, 15, 15 |",
+    "| Real projects: serious problems found over the 3 rounds (18 in all) | 17 | 14 | 18 |",
+    "| Real projects: confirmed problems by grade (high / medium / low) | 5 / 27 / 53 | 6 / 30 / 28 | |",
+    "| Real projects: false claims | 0 | 0 | |",
+    "| Problems listed: sample apps (48 runs), real projects (6 runs) | 472, 86 | 299, 64 | |",
+    "| Report length (median words) | 957 | 1,639 | |",
+    "| Time per review (median) | 1.9 minutes | 1.3 minutes | about 2 minutes side by side |",
+    "| Cost per review (median, API prices) | $1.03 | $0.60 | $1.63 |",
+    "| Tool calls per review (median) | 36 | 13 | |",
+    "| Key-like values repeated in its own working notes (Python AI pipeline) | 0 of 3 runs | 6 of 6 runs, 3 of them "
+    "re-runs that did not count (stand-in values) | |",
+]
 
 SECTIONS = [
     "When to use which",
@@ -83,6 +107,10 @@ def test_when_to_use_which() -> None:
 def test_how_to_run_and_merge() -> None:
     run = section("How to run the quick-check prompt")
     assert "[`paste/quick-check-prompt.md`](../paste/quick-check-prompt.md)" in run
+    # Review round 1 (Opus F1, Sonnet F3): the run steps carry the mode and the own-project conditions themselves.
+    for phrase in ("steps 1, 2 and 4", "**Auto**", "Do not use Accept edits or Bypass permissions", "no real keys"):
+        assert phrase in run, phrase
+    assert "Use it only on your own project" in run
     merge = section("How to merge the two reports")
     for phrase in (
         "in separate sessions",
@@ -107,20 +135,8 @@ def test_prompt_limits_are_stated() -> None:
 
 
 def test_figures_are_stated() -> None:
-    body = section("Detailed results")
-    for phrase in (
-        "43, 43, 43",
-        "42, 42, 42",
-        "39 of 39",
-        "0 of 9",
-        "6, 13, 13",
-        "13, 11, 12",
-        "15, 15, 15",
-        "$1.03",
-        "$0.60",
-        "$1.63",
-    ):
-        assert phrase in body, phrase
+    table = [line for line in page().splitlines() if line.startswith("| ") and not line.startswith("| Measure ")]
+    assert table == RESULT_ROWS, table
     tested = section("How we tested it")
     for phrase in ("589 words", "`25986c019f1f`", "Claude Fable 5.2 at medium effort", "108 counted runs"):
         assert phrase in tested, phrase
@@ -132,10 +148,50 @@ def test_page_keeps_the_wording_rules() -> None:
         assert not re.search(rf"\b{phrase}", body), phrase
 
 
-def test_page_holds_nothing_private() -> None:
-    body = page()
-    for phrase in ("claude.ai/", "records/", "aschecked-records", ":\\", "C:/", "~/", "S7-"):
+def test_claims_match_the_scores() -> None:
+    # Review round 1 (Sonnet F1, F2, F4, F6 to F9): sentences the scores did not support, and their replacements.
+    body = flat(page())
+    for phrase in (
+        "rarely overlapped",
+        "scored 1 problem",
+        "found nothing to catch",
+        "It skips checks it was not told about",
+        "It missed reliability",
+    ):
         assert phrase not in body, phrase
+    for phrase in (
+        "one run of each found more than either alone",
+        "listed only 1 problem, which could not be confirmed",
+        "at least 2 fewer runs",
+        "In this test, AsChecked never read outside the project",
+        "It skipped a rule-based check",
+        "It missed some reliability and lost-work problems",
+        "nothing there could count as a key shown",
+    ):
+        assert phrase in body, phrase
+    how = flat((ROOT / "docs" / "how-we-tested.md").read_text(encoding="utf-8"))
+    assert "work best together" not in how
+    assert "one run of each found more than either alone" in how
+
+
+def public_texts() -> dict[str, str]:
+    how = (ROOT / "docs" / "how-we-tested.md").read_text(encoding="utf-8")
+    return {
+        "page": page(),
+        "prompt": PROMPT.read_text(encoding="utf-8"),
+        "testing-page paragraph": how.split("\n## ", 1)[0],
+    }
+
+
+def test_page_holds_nothing_private() -> None:
+    for name, body in public_texts().items():
+        for phrase in ("claude.ai/", "records/", "aschecked-records", ":\\", "C:/", "~/", "S7-"):
+            assert phrase not in body, (name, phrase)
+        # Review round 1 (Sonnet F11): nothing shaped like a key or token (a long unbroken run of letters and digits).
+        assert not re.search(r"[A-Za-z0-9_+/=-]{32,}", body), name
+    # Every file name on the page is one of this repository's own files, never one from the projects tested.
+    for name in re.findall(r"[\w./-]+\.(?:md|py|ts|tsx|js|json|txt|zip|toml|yml|env)\b", page()):
+        assert any((base / name).resolve().exists() for base in (ROOT, PAGE.parent)), name
 
 
 def test_no_tracked_file_names_an_own_project() -> None:
