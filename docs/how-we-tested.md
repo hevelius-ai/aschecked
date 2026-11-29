@@ -2,6 +2,9 @@
 
 Back to the [README](../README.md).
 
+We also tested AsChecked against a well-written prompt doing the same job, and found the two work best together:
+[AsChecked with a quick-check prompt](with-a-quick-check-prompt.md).
+
 ## Which version was tested
 
 The benchmark below ran on the method as it was on 18 Nov 2026 (`skills/aschecked` at commit `2080d5a`), before the

@@ -157,6 +157,7 @@ In every tool, use its plan, ask or read-only mode, and allow only commands that
 ## More
 
 - [How we tested it](docs/how-we-tested.md).
+- [Use it with a quick-check prompt: when to use which, and both together](docs/with-a-quick-check-prompt.md).
 - [Other ways to install, update or remove it](docs/install-options.md).
 - [What read-only covers, and where it stops](docs/git-safety.md).
 - [Install and run in a terminal](docs/terminal.md).
