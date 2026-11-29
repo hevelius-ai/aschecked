@@ -191,9 +191,11 @@ def test_page_holds_nothing_private() -> None:
         # of 16 or more key characters holding both a letter and a digit (the S7-71 key list counted 12 and up).
         for run in re.findall(r"[A-Za-z0-9_+/=-]{16,}", body):
             assert not (re.search(r"[A-Za-z]", run) and re.search(r"[0-9]", run)), name
-    # Review round 2 (Sonnet F2): every file name on the page (any extension) is one of this repository's own files,
-    # never one from the projects tested. Paths without an extension are covered only by the path ban above.
-    for name in re.findall(r"[\w./-]+\.[A-Za-z][A-Za-z0-9]{0,5}\b", page()):
+    # Review round 2 and its re-check (Sonnet F2, N1): every file name on the page is one of this repository's own
+    # files, never one from the projects tested. A file name here is anything ending in a dot and an extension of 1 to
+    # 15 letters or digits with at least one letter, with or without a name before the dot (so `.env` counts, and
+    # numbers such as 2.1.330 do not). Names with no extension at all are covered only by the path ban above.
+    for name in re.findall(r"[\w./-]*\.(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{1,15}\b", page()):
         assert any((base / name).resolve().exists() for base in (ROOT, PAGE.parent)), name
 
 
