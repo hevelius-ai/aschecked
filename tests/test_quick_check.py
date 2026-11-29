@@ -187,10 +187,13 @@ def test_page_holds_nothing_private() -> None:
     for name, body in public_texts().items():
         for phrase in ("claude.ai/", "records/", "aschecked-records", ":\\", "C:/", "~/", "S7-"):
             assert phrase not in body, (name, phrase)
-        # Review round 1 (Sonnet F11): nothing shaped like a key or token (a long unbroken run of letters and digits).
-        assert not re.search(r"[A-Za-z0-9_+/=-]{32,}", body), name
-    # Every file name on the page is one of this repository's own files, never one from the projects tested.
-    for name in re.findall(r"[\w./-]+\.(?:md|py|ts|tsx|js|json|txt|zip|toml|yml|env)\b", page()):
+        # Review rounds 1 and 2 (Sonnet F11, round-2 F1): nothing shaped like a key or token, that is an unbroken run
+        # of 16 or more key characters holding both a letter and a digit (the S7-71 key list counted 12 and up).
+        for run in re.findall(r"[A-Za-z0-9_+/=-]{16,}", body):
+            assert not (re.search(r"[A-Za-z]", run) and re.search(r"[0-9]", run)), name
+    # Review round 2 (Sonnet F2): every file name on the page (any extension) is one of this repository's own files,
+    # never one from the projects tested. Paths without an extension are covered only by the path ban above.
+    for name in re.findall(r"[\w./-]+\.[A-Za-z][A-Za-z0-9]{0,5}\b", page()):
         assert any((base / name).resolve().exists() for base in (ROOT, PAGE.parent)), name
 
 

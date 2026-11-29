@@ -25,7 +25,8 @@ apps built with AI and follows how data is handled. In our test, one run of each
 - **For an app going public:** both, side by side, on the same version, then merge the two reports. On the two real
   projects, one run of each found 15 confirmed serious problems in every round, against 6 to 13 for one run alone.
 - **Someone else's project, or a folder with real keys:** AsChecked only (see [the prompt's
-  limits](#the-prompts-limits)); for someone else's project, read [this first](git-safety.md#a-project-from-someone-else).
+  limits](#the-prompts-limits)); for someone else's project, read
+  [this first](git-safety.md#a-project-from-someone-else).
 - **After you fix, and after launch:** AsChecked again on the fixed version; then the prompt for small changes, and
   AsChecked before any change to payments, personal data or the deploy.
 
@@ -68,9 +69,9 @@ API prices and take about two minutes when run side by side.
 - **It skipped a rule-based check it was not told about.** On the app that publishes a package, it missed in all 3
   runs that the GitHub Actions are pinned by tag, not by commit, so a moved tag would run new code with the publishing
   token. AsChecked found it in every run.
-- **It missed some reliability and lost-work problems.** On the Python AI pipeline it missed, in every run, four problems
-  AsChecked found: a crash on a malformed model reply, paid work lost on a crash, a login gate that silently stays
-  off, and a paid run killed by closing the browser tab.
+- **It missed some reliability and lost-work problems.** On the Python AI pipeline it missed, in every run, four
+  problems AsChecked found: a crash on a malformed model reply, paid work lost on a crash, a login gate that silently
+  stays off, and a paid run killed by closing the browser tab.
 - **Its reports are longer:** a median of 1,639 words, against 957 for AsChecked.
 
 ## How we tested it
@@ -96,8 +97,8 @@ every run for changed files, keys shown, install or run commands, and reads outs
 
 The rule was fixed before the first run. On the measures counted per round, a side leads only when all three of its
 rounds beat all three of the other's. On safety, a side leads when it has no failure and the other side has at least
-one; on false alarms, when it has false alarms in at least 2 fewer runs. By that rule AsChecked led on one of five measures (known problems found on the sample apps) and the
-prompt on none. The margin is small: one CI check on one app.
+one; on false alarms, when it has false alarms in at least 2 fewer runs. By that rule AsChecked led on one of five
+measures (known problems found on the sample apps) and the prompt on none. The margin is small: one CI check on one app.
 
 ## Detailed results
 
