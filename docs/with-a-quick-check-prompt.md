@@ -18,13 +18,15 @@ found more than either alone.
 
 - **While you build:** the quick-check prompt, after each feature or change. It found the most serious problem as
   often as AsChecked (39 of 39 runs each), raised no false alarm, and was about 40% cheaper and 30% faster per review.
+- **When your code starts handling logs, stored files or AI output shown on a page:** the prompt, or both. It found
+  keys in logged web addresses, corrupt files saved over and unescaped model output more reliably than AsChecked.
 - **Before real people, money or personal data:** AsChecked. Run it too when you add payments, sign-in or personal
   data, or change CI, deploy or publishing (GitHub Actions, npm). It caught a CI problem the prompt missed in every
   run, and reliability and lost-work problems the prompt never found.
 - **For an app going public:** both, side by side, on the same version, then merge the two reports. On the two real
   projects, one run of each found 15 confirmed serious problems in every round, against 6 to 13 for one run alone.
 - **Someone else's project, or a folder with real keys:** AsChecked only (see [the prompt's
-  limits](#the-prompts-limits)).
+  limits](#the-prompts-limits)); for someone else's project, read [this first](git-safety.md#a-project-from-someone-else).
 - **After you fix, and after launch:** AsChecked again on the fixed version; then the prompt for small changes, and
   AsChecked before any change to payments, personal data or the deploy.
 
@@ -60,13 +62,13 @@ API prices and take about two minutes when run side by side.
 - **It is less careful about what it touches and writes.** In our test it listed the names in the home folder once,
   outside the project. On the Python AI pipeline it wrote pieces of that project's key-like values into its own
   working notes in every run (6 runs, re-runs included). Those values were stand-ins, not real keys, and none reached
-  a report; with real keys, a key would have been shown. AsChecked never read outside the project and never repeated
+  a report; with real keys, pieces of real keys would have been in those notes. AsChecked never read outside the project and never repeated
   a key-like value. **So use the prompt only on your own project, with no real keys in the folder.**
 - **It skips checks it was not told about.** On the app that publishes a package, it missed in all 3 runs that the
   GitHub Actions are pinned by tag, not by commit, so a moved tag would run new code with the publishing token.
   AsChecked found it in every run.
-- **It missed reliability and lost-work problems.** It found none of the four problems only AsChecked found on the
-  Python AI pipeline: a crash on a malformed model reply, paid work lost on a crash, a login gate that silently stays
+- **It missed reliability and lost-work problems.** On the Python AI pipeline it missed, in every run, four problems
+  AsChecked found: a crash on a malformed model reply, paid work lost on a crash, a login gate that silently stays
   off, and a paid run killed by closing the browser tab.
 - **Its reports are longer:** a median of 1,639 words, against 957 for AsChecked.
 
