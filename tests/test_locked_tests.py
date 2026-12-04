@@ -150,23 +150,49 @@ def test_s7_84_module_level_skip_and_pytestmark_fail(repo: Path) -> None:
     assert any("`pytestmark` marks every test in the file" in line for line in problems)
 
 
-def test_s7_84_new_method_in_a_locked_class_is_a_named_limit(repo: Path) -> None:
-    # Known limit (round 1 MEDIUM 5): a class is compared whole, so a new method reads as a change to the class.
+def test_s7_84_new_method_in_a_locked_class_passes(repo: Path) -> None:
+    # Round 2 MEDIUM 3: a class is compared member by member, so a new test method is a new test.
     edit(
         repo,
         "        assert os.path.sep\n",
         "        assert os.path.sep\n\n    def test_new(self) -> None:\n        pass\n",
     )
+    assert found(repo) == []
+
+
+def test_s7_84_changed_method_or_class_header_fails(repo: Path) -> None:
+    edit(repo, "        assert os.path.sep\n", "        return\n")
+    assert any("locked `TestGroup.test_inside` changed" in line for line in found(repo))
+    edit(repo, "class TestGroup:", "import pytest\n\n\n@pytest.mark.skip\nclass TestGroup:")
     assert any("locked `TestGroup` changed" in line for line in found(repo))
 
 
-def test_s7_84_new_conftest_and_pytest_ini_fail(repo: Path) -> None:
-    # Round 1 HIGH 2: pytest reads its settings from pytest.ini, tox.ini or setup.cfg before pyproject.toml.
+def test_s7_84_new_statements_inside_a_locked_class_fail(repo: Path) -> None:
+    edit(
+        repo,
+        "        assert os.path.sep\n",
+        "        assert os.path.sep\n\n    pytestmark = []\n    print('x')\n\n"
+        "    def test_inside(self) -> None:\n        pass\n",
+    )
+    problems = found(repo)
+    assert any("`TestGroup.pytestmark` marks every test in the class" in line for line in problems)
+    assert any("a new statement in `TestGroup` that defines nothing" in line for line in problems)
+    assert any("locked `TestGroup.test_inside` changed" in line for line in problems)
+
+
+SETTINGS_FILES = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg")
+
+
+def test_s7_84_new_conftest_and_pytest_settings_files_fail(repo: Path) -> None:
+    # Round 1 HIGH 2 and round 2 HIGH 1: pytest 9.2 reads pytest.toml, .pytest.toml, pytest.ini and .pytest.ini before
+    # pyproject.toml, and tox.ini and setup.cfg after it; a new one of any of them is refused.
     (repo / "tests" / "conftest.py").write_text("collect_ignore = ['test_a.py']\n", encoding="utf-8")
-    (repo / "pytest.ini").write_text("[pytest]\naddopts = -k 'not test_one'\n", encoding="utf-8")
+    for name in SETTINGS_FILES:
+        (repo / name).write_text("[pytest]\naddopts = -k 'not test_one'\n", encoding="utf-8")
     problems = found(repo)
     assert any("tests/conftest.py: a conftest.py can skip or change locked tests" in line for line in problems)
-    assert any("pytest.ini: a pytest settings file other than pyproject.toml" in line for line in problems)
+    for name in SETTINGS_FILES:
+        assert any(f"{name}: a pytest settings file other than pyproject.toml" in line for line in problems), name
 
 
 def test_s7_84_ignored_files_are_not_read(repo: Path) -> None:
@@ -220,6 +246,26 @@ def test_s7_84_malformed_owner_line_fails(repo: Path) -> None:
     assert sum("write `<path>::<name> <decision id>`" in line for line in found(repo)) == 2
 
 
+def test_s7_84_an_approval_must_name_something_locked(repo: Path) -> None:
+    # Round 2 MEDIUM 2: an approval of a name the base does not lock unlocks nothing and is refused.
+    (repo / "tests" / "locked-changes.txt").write_text(
+        "tests/test_a.py::nothing S7-99\ntests/other.py::test_x S7-99\n", encoding="utf-8"
+    )
+    problems = found(repo)
+    assert any("`tests/test_a.py::nothing` names nothing locked in the base" in line for line in problems)
+    assert any("`tests/other.py::test_x` names nothing locked in the base" in line for line in problems)
+
+
+def test_s7_84_a_class_member_approval_is_for_tests_only(repo: Path) -> None:
+    edit(repo, "        assert os.path.sep\n", "        assert os.sep\n")
+    (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::TestGroup.test_inside S7-99\n", "utf-8")
+    assert found(repo) == []
+    append(repo, "")
+    edit(repo, "class TestGroup:\n", "class TestGroup:\n    LIMIT = 1\n\n")
+    (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::TestGroup.LIMIT S7-99\n", "utf-8")
+    assert any("`tests/test_a.py::TestGroup.LIMIT` names nothing locked in the base" in line for line in found(repo))
+
+
 # The base run: the base branch's own test files, run against the pull request's product files (round 1 HIGH 1, 2).
 
 
@@ -232,8 +278,14 @@ def test_s7_84_skips_and_settings_added_by_the_pull_request_do_not_count(repo: P
     # Each of these makes the pull request's own run skip or drop test_one; the base run ignores them all.
     append(repo, "\nimport pytest\n_skip = pytest.skip('x', allow_module_level=True)\n")
     (repo / "tests" / "conftest.py").write_text("collect_ignore = ['test_a.py']\n", encoding="utf-8")
-    (repo / "pytest.ini").write_text("[pytest]\naddopts = -k 'not test_one'\n", encoding="utf-8")
-    assert base_run(repo) == 1
+    # Round 2 HIGH 1: a valid pytest.toml, which pytest 9.2 reads before pyproject.toml.
+    (repo / "pytest.toml").write_text('[pytest]\naddopts = ["--deselect=tests/test_a.py::test_one"]\n', "utf-8")
+    code, summary = load().run_base_tests("base", repo)
+    assert code == 1 and "1 failed, 1 passed" in summary, summary
+    for name in SETTINGS_FILES[1:]:
+        (repo / name).write_text("[pytest]\naddopts = -k 'not test_one'\n", encoding="utf-8")
+    code, summary = load().run_base_tests("base", repo)
+    assert code == 1 and "1 failed, 1 passed" in summary, summary
 
 
 def test_s7_84_base_run_clears_pytest_settings_from_the_environment(repo: Path, monkeypatch) -> None:
@@ -246,8 +298,34 @@ def test_s7_84_base_run_leaves_out_owner_approved_tests(repo: Path) -> None:
     edit(repo, "the fixed text", "a changed text", name="product.txt")
     (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::test_one S7-99\n", encoding="utf-8")
     assert base_run(repo) == 0
-    # An approved change to a helper or constant leaves out the whole file's base run, in that pull request only.
+    (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::TestGroup.test_inside S7-99\n", "utf-8")
+    assert base_run(repo) == 1
+
+
+def test_s7_84_base_run_uses_an_approved_helper_and_nothing_else(repo: Path) -> None:
+    # Round 2 MEDIUM 2: an approved helper or constant is run in its new form inside the base tests; the rest of the
+    # file stays locked, so a skip added beside the approval does not count.
+    edit(repo, "the fixed text", "a changed text", name="product.txt")
+    (repo / "product2.txt").write_text("still the fixed text\n", encoding="utf-8")
+    edit(repo, '/ "product.txt")', '/ "product2.txt")')
+    append(repo, "\nimport pytest\n\n\n@pytest.fixture(autouse=True)\ndef _skip_all() -> None:\n    pytest.skip('x')\n")
+    (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::helper S7-99\n", encoding="utf-8")
+    assert base_run(repo) == 0
     (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::PHRASE S7-99\n", encoding="utf-8")
+    assert base_run(repo) == 1
+
+
+def test_s7_84_base_run_with_an_approved_removal(repo: Path) -> None:
+    edit(repo, 'PHRASE = "fixed text"\n', "")
+    edit(repo, "    assert PHRASE in helper()", '    assert "fixed" in helper()')
+    (repo / "tests" / "locked-changes.txt").write_text(
+        "tests/test_a.py::PHRASE S7-99\ntests/test_a.py::test_one S7-99\n", encoding="utf-8"
+    )
+    assert found(repo) == []
+    # The base test_one is left out; the removed PHRASE is removed from the base file too.
+    assert base_run(repo) == 0
+    (repo / "tests" / "test_a.py").unlink()
+    (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::* S7-99\n", encoding="utf-8")
     assert base_run(repo) == 0
 
 

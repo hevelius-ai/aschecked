@@ -6,20 +6,22 @@ Usage:
 
 Acceptance tests are locked once agreed: changing one is an owner decision. Two checks:
 
-1. What changed. Every top-level statement of every tests/*.py file in BASE is locked: it must stay as Python reads it
-   (comments and blank lines may change), and no statement the pull request adds may bind a locked name again. New
-   tests are new functions, classes, assignments or imports with new names. Also refused: a new top-level statement
-   that defines nothing (such as a module-level skip), a `pytestmark`, a conftest.py, a pytest settings file other
-   than pyproject.toml, a removed test file and changed [tool.pytest] settings. A class is compared whole, so a new
-   method in a locked class counts as a change to it.
-2. Whether the locked tests still pass. BASE's own test files and pyproject.toml are run, in a fresh folder holding
-   the pull request's other tracked files, with no conftest.py or pytest settings file from the pull request and with
-   pytest's settings cleared from the environment. Anything the pull request adds to skip or replace a locked test is
-   left out of this run.
+1. What changed. Every top-level statement of every tests/*.py file in BASE, and every statement in a locked class,
+   is locked: it must stay as Python reads it (comments and blank lines may change). A definition, assignment or import
+   the pull request adds may not bind a locked name again (other forms, such as `globals()`, are left to check 2). New
+   tests are new functions, classes, methods, assignments or imports with new names. Also refused: a new statement that
+   defines nothing (such as a module-level skip), a `pytestmark`, a conftest.py, a pytest settings file other than
+   pyproject.toml (pytest.toml, .pytest.toml, pytest.ini, .pytest.ini, tox.ini, setup.cfg), a removed test file and
+   changed [tool.pytest] settings.
+2. Whether the locked tests still pass. BASE's own test files run with BASE's pyproject.toml named as pytest's only
+   settings file, in a fresh git folder holding the pull request's other tracked files but no conftest.py or pytest
+   settings file, with every PYTEST_ variable cleared. Anything the pull request adds to skip or replace a locked test
+   is therefore not in this run.
 
-A change the owner approved is listed in tests/locked-changes.txt, one per line, as `<path>::<name> <decision id>`
-(`<path>::*` for a removed file). A line counts only in the pull request that adds it. An approved test is left out of
-the base run; an approved helper or constant leaves out its whole file's base run.
+A change the owner approved is listed in tests/locked-changes.txt, one per line, as `<path>::<name> <decision id>`:
+a top-level name, `Class.test_method`, or `<path>::*` for a removed file. A line counts only in the pull request that
+adds it, and must name something locked in BASE. An approved test is left out of the base run; an approved helper,
+constant or class is run in its new form (or left out, if removed) inside the base tests, and nothing else changes.
 """
 
 import ast
@@ -32,8 +34,8 @@ import tomllib
 from pathlib import Path
 
 OVERRIDES = "tests/locked-changes.txt"
-SETTINGS_FILES = {"pytest.ini", "tox.ini", "setup.cfg", "conftest.py"}
-LEFT_OUT_OF_BASE_RUN = SETTINGS_FILES | {"pyproject.toml"}
+SETTINGS_FILES = {"pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg"}
+LEFT_OUT_OF_BASE_RUN = SETTINGS_FILES | {"pyproject.toml", "conftest.py"}
 
 
 def git(root: Path, *args: str) -> str:
@@ -53,11 +55,11 @@ def tracked(root: Path) -> list[str]:
 
 
 def base_test_files(root: Path, base: str) -> list[str]:
-    return [path for path in git(root, "ls-tree", "-r", "--name-only", base, "--", "tests").splitlines()]
+    return git(root, "ls-tree", "-r", "--name-only", base, "--", "tests").splitlines()
 
 
 def bound_names(stmt: ast.stmt) -> list[str]:
-    """The names a top-level statement binds; none for a statement that only does something."""
+    """The names a statement binds by definition, assignment or import; none for one that only does something."""
     if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         return [stmt.name]
     if isinstance(stmt, (ast.Import, ast.ImportFrom)):
@@ -71,30 +73,63 @@ def bound_names(stmt: ast.stmt) -> list[str]:
     return [node.id for target in targets for node in ast.walk(target) if isinstance(node, ast.Name)]
 
 
-def file_problems(path: str, base_source: str, head_source: str, allowed: set[str]) -> list[str]:
-    base = ast.parse(base_source).body
+def class_header(stmt: ast.ClassDef) -> str:
+    """A class without its body: name, bases, keywords and decorators."""
+    bare = ast.ClassDef(
+        name=stmt.name,
+        bases=stmt.bases,
+        keywords=stmt.keywords,
+        body=[],
+        decorator_list=stmt.decorator_list,
+        type_params=stmt.type_params,
+    )
+    return ast.dump(bare)
+
+
+def locked_names(body: list[ast.stmt], prefix: str = "") -> set[str]:
+    """Every locked name in a body: top-level names, and `Class.member` for the members of each class."""
+    names = set()
+    for stmt in body:
+        for name in bound_names(stmt):
+            names.add(prefix + name)
+        if isinstance(stmt, ast.ClassDef):
+            names |= locked_names(stmt.body, f"{prefix}{stmt.name}.")
+    return names
+
+
+def body_problems(path: str, base: list[ast.stmt], head: list[ast.stmt], allowed: set[str], prefix: str = "") -> list:
     base_dumps = {ast.dump(stmt) for stmt in base}
+    base_classes = {stmt.name: stmt for stmt in base if isinstance(stmt, ast.ClassDef)}
     locked = {name for stmt in base for name in bound_names(stmt)}
+    where = f"statement in `{prefix[:-1]}`" if prefix else "top-level statement"
     problems, seen, added = [], set(), {}
-    for stmt in ast.parse(head_source).body:
+    for stmt in head:
         names = bound_names(stmt)
         seen.update(names)
         if ast.dump(stmt) in base_dumps:
             continue
         if not names:
-            problems.append(f"{path}:{stmt.lineno}: a new top-level statement that defines nothing")
+            problems.append(f"{path}:{stmt.lineno}: a new {where} that defines nothing")
         for name in names:
+            full = prefix + name
             added[name] = added.get(name, 0) + 1
+            old = base_classes.get(name)
             if name.startswith("pytestmark"):
-                problems.append(f"{path}:{stmt.lineno}: `{name}` marks every test in the file")
-            elif name in locked and f"{path}::{name}" not in allowed:
-                problems.append(f"{path}:{stmt.lineno}: locked `{name}` changed")
+                problems.append(
+                    f"{path}:{stmt.lineno}: `{full}` marks every test in the {'class' if prefix else 'file'}"
+                )
+            elif name not in locked or f"{path}::{full}" in allowed:
+                continue
+            elif isinstance(stmt, ast.ClassDef) and old and class_header(old) == class_header(stmt):
+                problems += body_problems(path, old.body, stmt.body, allowed, f"{full}.")
+            else:
+                problems.append(f"{path}:{stmt.lineno}: locked `{full}` changed")
     for name in sorted(locked - seen):
-        if f"{path}::{name}" not in allowed:
-            problems.append(f"{path}: locked `{name}` removed")
+        if f"{path}::{prefix}{name}" not in allowed:
+            problems.append(f"{path}: locked `{prefix}{name}` removed")
     for name, count in sorted(added.items()):
         if name not in locked and count > 1:
-            problems.append(f"{path}: `{name}` is defined more than once")
+            problems.append(f"{path}: `{prefix}{name}` is defined more than once")
     return problems
 
 
@@ -123,13 +158,21 @@ def static_problems(base: str, root: Path) -> tuple[list[str], int]:
     """Every change to the locked files against BASE, and how many locked test files BASE holds."""
     allowed, found = owner_allowed(root, base)
     test_files = [path for path in base_test_files(root, base) if path.endswith(".py")]
+    sources = {path: git(root, "show", f"{base}:{path}") for path in test_files}
+    for entry in sorted(allowed):
+        path, name = entry.split("::", 1)
+        names = locked_names(ast.parse(sources[path]).body) if path in sources else set()
+        member = "." in name and not name.rsplit(".", 1)[1].startswith("test_")
+        if member or (name != "*" and name not in names) or (name == "*" and path not in sources):
+            found.append(f"{OVERRIDES}: `{entry}` names nothing locked in the base")
     for path in test_files:
         head = root / path
         if not head.is_file():
             if f"{path}::*" not in allowed:
                 found.append(f"{path}: locked test file removed")
             continue
-        found += file_problems(path, git(root, "show", f"{base}:{path}"), head.read_text(encoding="utf-8"), allowed)
+        base_body, head_body = ast.parse(sources[path]).body, ast.parse(head.read_text(encoding="utf-8")).body
+        found += body_problems(path, base_body, head_body, allowed)
     for path in tracked(root):
         name = path.rsplit("/", 1)[-1]
         if name == "conftest.py":
@@ -143,17 +186,41 @@ def static_problems(base: str, root: Path) -> tuple[list[str], int]:
     return found, len(test_files)
 
 
+def with_approved(base_source: str, head_source: str, names: set[str]) -> str:
+    """BASE's test file with each approved top-level statement replaced by the pull request's (or removed)."""
+    lines, head_lines = base_source.splitlines(keepends=True), head_source.splitlines(keepends=True)
+
+    def span(stmt: ast.stmt) -> tuple[int, int]:
+        decorators = [node.lineno for node in getattr(stmt, "decorator_list", [])]
+        return min([stmt.lineno, *decorators]) - 1, stmt.end_lineno
+
+    newest = {name: stmt for stmt in ast.parse(head_source).body for name in bound_names(stmt)}
+    edits = []
+    for stmt in ast.parse(base_source).body:
+        hit = [name for name in bound_names(stmt) if name in names]
+        if hit:
+            new = newest.get(hit[0])
+            edits.append((*span(stmt), "".join(head_lines[slice(*span(new))]) if new else ""))
+    for start, end, text in sorted(edits, reverse=True):
+        lines[start:end] = [text]
+    return "".join(lines)
+
+
 def run_base_tests(base: str, root: Path) -> tuple[int, str]:
     """Run BASE's own test files against the pull request's other files; the exit code and pytest's last line."""
     allowed, _ = owner_allowed(root, base)
     files = base_test_files(root, base)
     if not any(path.endswith(".py") for path in files):
         return 0, "no locked test files"
-    leave_out = []
+    leave_out, patch = [], {}
     for entry in sorted(allowed):
         path, name = entry.split("::", 1)
-        whole_file = name == "*" or not name.startswith("test_")
-        leave_out += [f"--ignore={path}"] if whole_file else [f"--deselect={entry}"]
+        if name == "*":
+            leave_out.append(f"--ignore={path}")
+        elif name.rsplit(".", 1)[-1].startswith("test_"):
+            leave_out.append(f"--deselect={path}::{name.replace('.', '::')}")
+        else:
+            patch.setdefault(path, set()).add(name)
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
         for path in tracked(root):
@@ -163,19 +230,19 @@ def run_base_tests(base: str, root: Path) -> tuple[int, str]:
             (work / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, work / path)
         for path in [*files, "pyproject.toml"]:
+            text = base_file(root, base, path)
+            head = root / path
+            if path in patch and head.is_file():
+                text = with_approved(text, head.read_text(encoding="utf-8"), patch[path])
             (work / path).parent.mkdir(parents=True, exist_ok=True)
-            (work / path).write_text(base_file(root, base, path), encoding="utf-8")
+            (work / path).write_text(text, encoding="utf-8")
         # Some locked tests list the tracked files with git, so the folder is a git repository with every file added.
         git(work, "init", "-q")
         git(work, "add", "-A")
         env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
+        command = [sys.executable, "-m", "pytest", "-c", "pyproject.toml", "--rootdir", ".", "-p", "no:cacheprovider"]
         run = subprocess.run(
-            [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", *leave_out, "tests"],
-            cwd=work,
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
+            [*command, *leave_out, "tests"], cwd=work, env=env, capture_output=True, text=True, encoding="utf-8"
         )
     lines = run.stdout.strip().splitlines()
     # Exit code 5 is "no tests collected": fine only when owner approvals left every locked test out.
