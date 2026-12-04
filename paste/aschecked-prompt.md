@@ -55,6 +55,7 @@ Use a rule only when the stack is present. More detail for each: the section "St
 - **Firebase:** read the security rules for every collection and path; check that no rule is open to everyone and that a user cannot write roles or other users' data.
 - **Electron:** sandbox, context isolation, checks on who sends each message to the main process, fuses (above all when the app holds device permissions), update integrity (checksum or signature) and code signing.
 - **CI and automation:** each job's rights, which jobs run untrusted code (forks, `pull_request_target`, user text), actions and tools pinned by commit or hash, and which secrets an untrusted job can reach.
+- **Server routes and APIs:** when the project has its own endpoints, check on the server, for every route that reads, changes or deletes a record, who is asking and whose record it is (a hidden button or a redirect is not a check); that a role, owner, plan, price or amount sent by the browser is refused; that webhooks, payments above all, verify the signature before acting; and that login, password reset and routes that spend money or send messages limit how often.
 
 ## Report
 
@@ -164,3 +165,17 @@ Detail for the stack core rules in the method above. Use a section only when its
 - **Pinning:** third-party actions pinned by full commit, not a tag; tools downloaded in CI checked by hash; users told to fetch the project by a tag that can move.
 - **Secrets:** which secrets a job can reach, and whether a job that runs untrusted code is one of them; `persist-credentials` left on after checkout.
 - **Automations outside GitHub** (n8n, Zapier, Make exports, cron scripts): stored credentials, webhooks with no secret, and steps that act without a person confirming.
+
+### Server routes and APIs
+
+Use only when the project has its own server endpoints (API routes, server actions, cloud functions, a backend).
+
+- **Whose record:** every route that reads, changes or deletes a record by its id checks on the server that the caller owns it or holds the role; a hidden button or a redirect in the page is not a check.
+- **Fields that give power or set money** (role, owner, plan, price, amount, another user's id): find where the server refuses them or works them out itself.
+- **Admin and internal routes:** a server-side role check on each, and any default or seeded admin account.
+- **Server fetches** of an address a user supplied: what limits where it may go.
+- **Forged requests:** with login kept in a cookie, what stops a request sent from another site; count what the framework already gives, citing its setting.
+- **How often:** a limit on login, sign-up, password reset, and routes that spend money or send messages.
+- **Webhooks**, payments above all: the signature is verified before acting.
+- **User text** joined into a database query, passed to a shell command or shown as HTML.
+- **Uploads and sessions:** file type and size; how passwords are stored; hard-coded or default token secrets; tokens that never expire; debug mode and error detail shown to users.

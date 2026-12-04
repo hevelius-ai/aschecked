@@ -775,3 +775,63 @@ def test_s7_44_one_effort_per_finding() -> None:
     assert "Each finding has one effort" in report
     assert "when its fix has two parts or offers a choice, give the effort of the fix you recommend" in report
     assert "never a range or two sizes" in report
+
+
+# S7-78 (owner, 4 Dec 2026, security lens proposal story 1; decisions S7-77 D1A): checks for a project's own server
+# routes and APIs, as a core-rule line in SKILL.md and a section in references/stacks.md. Written before the text and
+# seen failing. The locked test_core_rule_per_stack is unchanged; these sit beside it.
+STACKS_MD = SKILL_DIR / "references" / "stacks.md"
+
+
+def stacks_section(heading: str) -> str:
+    """The text under a '## ' heading of references/stacks.md, up to the next '## ' heading."""
+    text = STACKS_MD.read_text(encoding="utf-8")
+    match = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    assert match, f"references/stacks.md has no '## {heading}' section"
+    return match.group(1)
+
+
+def test_s7_78_core_rule_line() -> None:
+    rules = section("Stack core rules")
+    line = re.search(r"^- \*\*Server routes and APIs:\*\* (\S.*)$", rules, re.M)
+    assert line, "no core-rule line for server routes and APIs"
+    text = line.group(1)
+    # Used only when the project has its own endpoints, and names the problems that do the most harm.
+    assert "when the project has its own endpoints" in text
+    for phrase in ("who is asking and whose record it is", "sent by the browser is refused", "signature", "how often"):
+        assert phrase in text, phrase
+    # It comes after the four locked stacks, so their order is untouched.
+    assert rules.index("- **CI and automation:**") < rules.index("- **Server routes and APIs:**")
+
+
+def test_s7_78_stacks_section() -> None:
+    body = stacks_section("Server routes and APIs")
+    assert "only when the project has its own server endpoints" in flat(body)
+
+
+def test_s7_78_checklist_items() -> None:
+    body = flat(stacks_section("Server routes and APIs"))
+    for item, phrases in {
+        "owner check by id": ("reads, changes or deletes", "owns it or holds the role", "hidden button", "redirect"),
+        "power and money fields": ("role", "owner", "plan", "price", "amount", "another user's id", "refuses"),
+        "admin routes": ("Admin and internal routes", "server-side role check", "default or seeded admin account"),
+        "server fetches": ("address a user supplied", "where it may go"),
+        "forged requests": ("Forged requests", "another site", "the framework"),
+        "how often": ("login", "sign-up", "password reset", "spend money", "send messages", "limit"),
+        "webhooks": ("Webhooks", "payments above all", "signature is verified before acting"),
+        "user text": ("database query", "shell command", "HTML"),
+        "uploads and sessions": (
+            "file type and size",
+            "how passwords are stored",
+            "hard-coded or default token secrets",
+            "tokens that never expire",
+            "debug mode",
+            "error detail shown to users",
+        ),
+    }.items():
+        for phrase in phrases:
+            assert phrase in body, f"{item}: {phrase}"
+
+
+def test_s7_78_no_longer_than_supabase() -> None:
+    assert len(stacks_section("Server routes and APIs")) <= len(stacks_section("Supabase"))
