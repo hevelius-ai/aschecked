@@ -861,3 +861,51 @@ def test_s7_78_checklist_items() -> None:
 
 def test_s7_78_no_longer_than_supabase() -> None:
     assert len(stacks_section("Server routes and APIs")) <= len(stacks_section("Supabase"))
+
+
+# S7-79 (owner, 4 Dec 2026, security lens proposal story 2): checks for the product's own AI features and agents.
+# Area 4 of step 4 stays as written; the new section points to it and does not repeat it. Written before the text and
+# seen failing.
+def test_s7_79_core_rule_line() -> None:
+    rules = section("Stack core rules")
+    line = re.search(r"^- \*\*AI features and agents:\*\* (\S.*)$", rules, re.M)
+    assert line, "no core-rule line for AI features and agents"
+    text = line.group(1)
+    assert "when the product itself calls a model" in text
+    for phrase in ("area 4 of step 4", "steering a model that holds tools", "unchecked", "the only access rule"):
+        assert phrase in text, phrase
+    assert rules.index("- **Server routes and APIs:**") < rules.index("- **AI features and agents:**")
+
+
+def test_s7_79_stacks_section() -> None:
+    assert "only when the product itself calls a model" in flat(stacks_section("AI features and agents"))
+
+
+def test_s7_79_checklist_items() -> None:
+    body = flat(stacks_section("AI features and agents"))
+    for item, phrases in {
+        "outside text": ("user input", "uploads", "web pages", "emails", "other users' content", "steering"),
+        "what the text can reach": ("tools", "other users' data", "secrets"),
+        "the model's answer": ("database query", "shell command", "page as HTML", "a link", "a file path"),
+        "system prompt": ("system prompt", "holds a secret", "the only access rule"),
+        "tool reach": ("connectors", "agent settings", "reach", "token scopes", "what the feature needs"),
+        "shared between users": ("memory", "caches", "search indexes", "logs", "come back to another"),
+        "per user": ("spend cap per user", "personal data", "outside tools"),
+    }.items():
+        for phrase in phrases:
+            assert phrase in body, f"{item}: {phrase}"
+
+
+def test_s7_79_points_to_area_4_without_repeating() -> None:
+    body = flat(stacks_section("AI features and agents"))
+    assert "Area 4 of step 4" in body
+    area_4 = re.search(r"^\s*4\. AI-specific:(.*)$", section("Steps"), re.M)
+    assert area_4, "area 4 of step 4 is gone or renamed"
+    for phrase in ("keys shipped inside apps", "retired model names", "invented output", "sent to model providers"):
+        assert phrase in area_4.group(1), f"area 4 changed: {phrase}"
+        assert phrase not in body, f"repeats area 4: {phrase}"
+
+
+def test_s7_79_skill_keeps_800_characters_free() -> None:
+    # Story 0 of the proposal: the two new core-rule lines leave at least 800 characters under test_under_5000_tokens.
+    assert len(skill_text()) <= 19999 - 800

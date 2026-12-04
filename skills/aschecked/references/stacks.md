@@ -50,3 +50,14 @@ Use only when the project has its own server endpoints (API routes, server actio
 - **Webhooks**, payments above all: the signature is verified before acting.
 - **User text** joined into a database query, passed to a shell command or shown as HTML.
 - **Uploads, sessions and errors:** file type and size; how passwords are stored; hard-coded or default token secrets; tokens that never expire; debug mode and error detail shown to users.
+
+## AI features and agents
+
+Use only when the product itself calls a model. Area 4 of step 4 in SKILL.md still applies; this section adds to it.
+
+- **Outside text:** text the owner does not control (user input, uploads, web pages, emails, other users' content) that can reach a model holding tools, other users' data or secrets: what stops it from steering those tools. A line in the system prompt asking the model to ignore such text is not a control.
+- **The model's answer:** placed into a database query, a shell command, a page as HTML, a link or a file path without a check.
+- **System prompt:** whether it holds a secret, or a sentence in it is the only access rule.
+- **Tools, connectors and agent settings:** each one's reach and token scopes, against what the feature needs.
+- **Shared between users:** memory, caches, search indexes or logs where one user's content can come back to another.
+- **Per user:** a spend cap per user on AI calls; what personal data is written to logs or outside tools.

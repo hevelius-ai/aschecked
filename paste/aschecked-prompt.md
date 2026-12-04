@@ -56,6 +56,7 @@ Use a rule only when the stack is present. More detail for each: the section "St
 - **Electron:** sandbox, context isolation, checks on who sends each message to the main process, fuses (above all when the app holds device permissions), update integrity (checksum or signature) and code signing.
 - **CI and automation:** each job's rights, which jobs run untrusted code (forks, `pull_request_target`, user text), actions and tools pinned by commit or hash, and which secrets an untrusted job can reach.
 - **Server routes and APIs:** when the project has its own endpoints, check that the server checks, for every route that reads, changes or deletes a record, who is asking and whose record it is (a hidden button or a redirect is not a check); that a role, owner, plan, price or amount sent by the browser is refused; that webhooks, payments above all, verify the signature before acting; and that login, password reset and routes that spend money or send messages limit how often.
+- **AI features and agents:** when the product itself calls a model (keys, spend and confirmation stay in area 4 of step 4), check what stops text the owner does not control (user input, uploads, web pages, emails, other users' content) from steering a model that holds tools, other users' data or secrets; whether its answer reaches a query, a command, a page as HTML or a file path unchecked; and whether a sentence in the system prompt is the only access rule.
 
 ## Report
 
@@ -179,3 +180,14 @@ Use only when the project has its own server endpoints (API routes, server actio
 - **Webhooks**, payments above all: the signature is verified before acting.
 - **User text** joined into a database query, passed to a shell command or shown as HTML.
 - **Uploads, sessions and errors:** file type and size; how passwords are stored; hard-coded or default token secrets; tokens that never expire; debug mode and error detail shown to users.
+
+### AI features and agents
+
+Use only when the product itself calls a model. Area 4 of step 4 in the method above still applies; this section adds to it.
+
+- **Outside text:** text the owner does not control (user input, uploads, web pages, emails, other users' content) that can reach a model holding tools, other users' data or secrets: what stops it from steering those tools. A line in the system prompt asking the model to ignore such text is not a control.
+- **The model's answer:** placed into a database query, a shell command, a page as HTML, a link or a file path without a check.
+- **System prompt:** whether it holds a secret, or a sentence in it is the only access rule.
+- **Tools, connectors and agent settings:** each one's reach and token scopes, against what the feature needs.
+- **Shared between users:** memory, caches, search indexes or logs where one user's content can come back to another.
+- **Per user:** a spend cap per user on AI calls; what personal data is written to logs or outside tools.

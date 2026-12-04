@@ -61,6 +61,7 @@ Use a rule only when the stack is present. More detail for each: `references/sta
 - **Electron:** sandbox, context isolation, checks on who sends each message to the main process, fuses (above all when the app holds device permissions), update integrity (checksum or signature) and code signing.
 - **CI and automation:** each job's rights, which jobs run untrusted code (forks, `pull_request_target`, user text), actions and tools pinned by commit or hash, and which secrets an untrusted job can reach.
 - **Server routes and APIs:** when the project has its own endpoints, check that the server checks, for every route that reads, changes or deletes a record, who is asking and whose record it is (a hidden button or a redirect is not a check); that a role, owner, plan, price or amount sent by the browser is refused; that webhooks, payments above all, verify the signature before acting; and that login, password reset and routes that spend money or send messages limit how often.
+- **AI features and agents:** when the product itself calls a model (keys, spend and confirmation stay in area 4 of step 4), check what stops text the owner does not control (user input, uploads, web pages, emails, other users' content) from steering a model that holds tools, other users' data or secrets; whether its answer reaches a query, a command, a page as HTML or a file path unchecked; and whether a sentence in the system prompt is the only access rule.
 
 ## Report
 
