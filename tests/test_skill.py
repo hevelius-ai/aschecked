@@ -3,6 +3,7 @@
 Behaviour is proven by the smoke runs and the re-test, not here: these checks only hold the text the design fixes.
 """
 
+import hashlib
 import re
 import shutil
 import subprocess
@@ -937,8 +938,9 @@ def test_s7_79_skill_keeps_800_characters_free() -> None:
 
 # S7-80 (owner, 4 Dec 2026, security lens proposal story 3; decisions S7-77 D3A and D4A): two scan suggestions and
 # four traps in references/scans.md. Commands and what each tool sends were checked at the tools' own documentation
-# (docs.semgrep.dev cli-reference and metrics; github.com/pypa/pip-audit README) on 4 Dec 2026. Written before the
-# text and seen failing.
+# (docs.semgrep.dev cli-reference and metrics; github.com/pypa/pip-audit README) on 4 Dec 2026. The rows and traps
+# tests were written before the text and seen failing; the step-6 guard passed before and after (the story does not
+# touch SKILL.md). Strengthened in PR #12 review round 1 (MEDIUM 1 to 5).
 SCANS_MD = SKILL_DIR / "references" / "scans.md"
 
 
@@ -953,19 +955,29 @@ def test_s7_80_scan_rows() -> None:
     assert "sends the project's address and usage data to Semgrep" in semgrep[0]
     pip_audit = [row for row in rows if "`pip-audit -r requirements.txt --no-deps --disable-pip`" in row]
     assert len(pip_audit) == 1, "no pip-audit row"
-    assert "every line is pinned to an exact version" in pip_audit[0]
     assert "sends the package list to PyPI" in pip_audit[0]
+    # Round 1 MEDIUM 1: with these two flags it stops on an unpinned line; without them it resolves like an install.
+    assert "stops unless every line is pinned to an exact version" in pip_audit[0]
+    assert "without those two flags it resolves packages the way an install does" in pip_audit[0]
+    assert "without pins it resolves" not in pip_audit[0]
 
 
 def test_s7_80_traps() -> None:
     traps = flat(scans_text().split("## Traps", 1)[1])
     for phrase in (
-        # A framework's built-in protection counts and is cited by its setting.
+        # A framework's built-in protection counts and is cited by its setting; round 1 MEDIUM 3: a case it never
+        # covered is still reported.
         "**Framework protections count:**",
         "cite it by its setting",
-        # A missing rate limit or header ranks below an access or money problem.
+        "or where it does not cover the case",
+        # A missing rate limit or header ranks below an access or money problem; round 1 MEDIUM 2 and 5: below what,
+        # and not when the missing limit is itself how the harm happens.
         "**Missing basics rank lower:**",
-        "a missing limit on how often or a missing header ranks below",
+        "a missing limit on how often or a missing header ranks below a problem that lets someone take, change or "
+        "erase data, money or accounts",
+        "unless the missing limit is itself how that happens",
+        "password guessing",
+        "a route that spends money or sends messages",
         # D3A: static-analysis tools are suggested, never run.
         "**Static analysis is suggested, never run:**",
         "`.semgrepignore`",
@@ -977,8 +989,14 @@ def test_s7_80_traps() -> None:
         assert phrase in traps, phrase
 
 
+STEP_6_SHA256 = "3fee041f8c2c844cdeeb0e7f8658129948c476e405bee2ebd7a1c7ece63b89ee"
+
+
 def test_s7_80_scanner_step_unchanged() -> None:
-    # D3A: step 6 still runs only gitleaks, osv-scanner and npm audit, and never a static-analysis tool.
-    steps = flat(section("Steps"))
-    assert "semgrep" not in steps.lower()
-    assert "Never install a scanner." in steps
+    # D3A: step 6, which says which scanners the review itself runs, stays exactly as on main at 052c393 (round 1
+    # MEDIUM 4: the first form checked only two phrases). Its flattened text is pinned by its SHA-256.
+    steps = section("Steps")
+    step_6 = re.search(r"^6\. \*\*Cross-check with scanners.*$", steps, re.M)
+    assert step_6, "step 6 is gone or renamed"
+    assert hashlib.sha256(flat(step_6.group(0)).encode("utf-8")).hexdigest() == STEP_6_SHA256
+    assert "semgrep" not in flat(steps).lower()
