@@ -161,6 +161,7 @@ In every tool, use its plan, ask or read-only mode, and allow only commands that
 - [What read-only covers, and where it stops](docs/git-safety.md).
 - [Install and run in a terminal](docs/terminal.md).
 - [Other AI tools in detail](docs/other-tools.md).
+- [The security checks it makes, in plain words](docs/security-checks.md).
 
 ## Licence
 
