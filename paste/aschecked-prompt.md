@@ -55,7 +55,7 @@ Use a rule only when the stack is present. More detail for each: the section "St
 - **Firebase:** read the security rules for every collection and path; check that no rule is open to everyone and that a user cannot write roles or other users' data.
 - **Electron:** sandbox, context isolation, checks on who sends each message to the main process, fuses (above all when the app holds device permissions), update integrity (checksum or signature) and code signing.
 - **CI and automation:** each job's rights, which jobs run untrusted code (forks, `pull_request_target`, user text), actions and tools pinned by commit or hash, and which secrets an untrusted job can reach.
-- **Server routes and APIs:** when the project has its own endpoints, check on the server, for every route that reads, changes or deletes a record, who is asking and whose record it is (a hidden button or a redirect is not a check); that a role, owner, plan, price or amount sent by the browser is refused; that webhooks, payments above all, verify the signature before acting; and that login, password reset and routes that spend money or send messages limit how often.
+- **Server routes and APIs:** when the project has its own endpoints, check that the server checks, for every route that reads, changes or deletes a record, who is asking and whose record it is (a hidden button or a redirect is not a check); that a role, owner, plan, price or amount sent by the browser is refused; that webhooks, payments above all, verify the signature before acting; and that login, password reset and routes that spend money or send messages limit how often.
 
 ## Report
 
@@ -178,4 +178,4 @@ Use only when the project has its own server endpoints (API routes, server actio
 - **How often:** a limit on login, sign-up, password reset, and routes that spend money or send messages.
 - **Webhooks**, payments above all: the signature is verified before acting.
 - **User text** joined into a database query, passed to a shell command or shown as HTML.
-- **Uploads and sessions:** file type and size; how passwords are stored; hard-coded or default token secrets; tokens that never expire; debug mode and error detail shown to users.
+- **Uploads, sessions and errors:** file type and size; how passwords are stored; hard-coded or default token secrets; tokens that never expire; debug mode and error detail shown to users.

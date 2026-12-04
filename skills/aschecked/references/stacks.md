@@ -49,4 +49,4 @@ Use only when the project has its own server endpoints (API routes, server actio
 - **How often:** a limit on login, sign-up, password reset, and routes that spend money or send messages.
 - **Webhooks**, payments above all: the signature is verified before acting.
 - **User text** joined into a database query, passed to a shell command or shown as HTML.
-- **Uploads and sessions:** file type and size; how passwords are stored; hard-coded or default token secrets; tokens that never expire; debug mode and error detail shown to users.
+- **Uploads, sessions and errors:** file type and size; how passwords are stored; hard-coded or default token secrets; tokens that never expire; debug mode and error detail shown to users.

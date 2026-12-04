@@ -800,6 +800,10 @@ def test_s7_78_core_rule_line() -> None:
     assert "when the project has its own endpoints" in text
     for phrase in ("who is asking and whose record it is", "sent by the browser is refused", "signature", "how often"):
         assert phrase in text, phrase
+    # PR #10 review round 1 (MEDIUM 1): the reviewer checks that the server code checks; it never checks "on the
+    # server" itself, which could read as touching a live service.
+    assert "check that the server checks, for every route" in text
+    assert "check on the server" not in text
     # It comes after the four locked stacks, so their order is untouched.
     assert rules.index("- **CI and automation:**") < rules.index("- **Server routes and APIs:**")
 
@@ -809,28 +813,50 @@ def test_s7_78_stacks_section() -> None:
     assert "only when the project has its own server endpoints" in flat(body)
 
 
+def stacks_bullets(heading: str) -> dict[str, str]:
+    """Each '- **Label...**' bullet of a references/stacks.md section, flattened, keyed by its bold label."""
+    bullets = re.findall(r"^- \*\*(.+?)\*\*(.*)$", stacks_section(heading), re.M)
+    return {label.rstrip(":"): flat(f"{label} {rest}") for label, rest in bullets}
+
+
+# PR #10 review round 1 (MEDIUM 2): each phrase is pinned in its own bullet, and the server-side check and the
+# cookie condition are pinned too; (LOW 3) the last bullet's label names errors.
+S7_78_ITEMS = {
+    "Whose record": (
+        "reads, changes or deletes a record by its id",
+        "checks on the server that the caller owns it or holds the role",
+        "a hidden button or a redirect in the page is not a check",
+    ),
+    "Fields that give power or set money": (
+        "role, owner, plan, price, amount, another user's id",
+        "where the server refuses them",
+    ),
+    "Admin and internal routes": ("a server-side role check", "default or seeded admin account"),
+    "Server fetches": ("an address a user supplied", "what limits where it may go"),
+    "Forged requests": (
+        "with login kept in a cookie",
+        "a request sent from another site",
+        "count what the framework already gives",
+    ),
+    "How often": ("a limit on", "login, sign-up, password reset", "spend money or send messages"),
+    "Webhooks": ("payments above all", "the signature is verified before acting"),
+    "User text": ("joined into a database query", "passed to a shell command", "shown as HTML"),
+    "Uploads, sessions and errors": (
+        "file type and size",
+        "how passwords are stored",
+        "hard-coded or default token secrets",
+        "tokens that never expire",
+        "debug mode and error detail shown to users",
+    ),
+}
+
+
 def test_s7_78_checklist_items() -> None:
-    body = flat(stacks_section("Server routes and APIs"))
-    for item, phrases in {
-        "owner check by id": ("reads, changes or deletes", "owns it or holds the role", "hidden button", "redirect"),
-        "power and money fields": ("role", "owner", "plan", "price", "amount", "another user's id", "refuses"),
-        "admin routes": ("Admin and internal routes", "server-side role check", "default or seeded admin account"),
-        "server fetches": ("address a user supplied", "where it may go"),
-        "forged requests": ("Forged requests", "another site", "the framework"),
-        "how often": ("login", "sign-up", "password reset", "spend money", "send messages", "limit"),
-        "webhooks": ("Webhooks", "payments above all", "signature is verified before acting"),
-        "user text": ("database query", "shell command", "HTML"),
-        "uploads and sessions": (
-            "file type and size",
-            "how passwords are stored",
-            "hard-coded or default token secrets",
-            "tokens that never expire",
-            "debug mode",
-            "error detail shown to users",
-        ),
-    }.items():
+    bullets = stacks_bullets("Server routes and APIs")
+    assert list(bullets) == list(S7_78_ITEMS)
+    for label, phrases in S7_78_ITEMS.items():
         for phrase in phrases:
-            assert phrase in body, f"{item}: {phrase}"
+            assert phrase in bullets[label], f"{label}: {phrase}"
 
 
 def test_s7_78_no_longer_than_supabase() -> None:
