@@ -336,6 +336,75 @@ def test_s7_84_base_run_with_no_test_files_passes(tmp_path: Path) -> None:
     assert load().run_base_tests("base", tmp_path) == (0, "no locked test files")
 
 
+# Round 3 HIGH 1 and MEDIUM 2 (owner D7A, 4 Dec 2026): an addition that skips or replaces locked tests is refused when
+# it is added, and the base run fails on any skipped locked test, so one that slipped in earlier is caught next time.
+
+
+def test_s7_84_new_skip_fixtures_and_hooks_fail(repo: Path) -> None:
+    append(
+        repo,
+        "\nimport pytest\n\n\n@pytest.fixture(autouse=True)\ndef _skip_slow() -> None:\n    pytest.skip('slow')\n"
+        "\n\ndef setup_module() -> None:\n    pass\n",
+    )
+    edit(repo, "class TestGroup:\n", "class TestGroup:\n    def setup_method(self) -> None:\n        pass\n\n")
+    problems = found(repo)
+    assert any("a new autouse fixture `_skip_slow` runs around every test" in line for line in problems)
+    assert any("a new setup or teardown hook `setup_module`" in line for line in problems)
+    assert any("a new setup or teardown hook `TestGroup.setup_method`" in line for line in problems)
+
+
+def test_s7_84_indirect_rebinding_fails(repo: Path) -> None:
+    append(
+        repo,
+        "\nglobals()['test_one'] = lambda: None\n_X = (test_one := lambda: None)\n"
+        "import sys\nsys.modules[__name__].test_one = None\n",
+    )
+    problems = found(repo)
+    assert sum("a new statement that rebinds names indirectly" in line for line in problems) == 3
+
+
+def test_s7_84_second_definition_of_a_locked_class_fails(repo: Path) -> None:
+    append(repo, "\n\nclass TestGroup:\n    def test_inside(self) -> None:\n        assert os.path.sep\n")
+    assert any("locked `TestGroup` is defined more than once" in line for line in found(repo))
+
+
+def commit_base(repo: Path, extra: str) -> None:
+    append(repo, extra)
+    commit(repo, "a skip that slipped into the base")  # the repository is on branch `base`
+
+
+def test_s7_84_base_run_fails_on_a_skipped_locked_test(repo: Path) -> None:
+    commit_base(
+        repo, "\nimport pytest\n\n\n@pytest.fixture(autouse=True)\ndef _skip_all() -> None:\n    pytest.skip('x')\n"
+    )
+    code, summary = load().run_base_tests("base", repo)
+    assert code == 1 and "locked tests not run: 2 skipped or expected to fail" in summary, summary
+
+
+def test_s7_84_base_run_fails_on_an_expected_failure(repo: Path) -> None:
+    commit_base(repo, "\nimport pytest\n\n\n@pytest.mark.xfail\ndef test_three() -> None:\n    assert False\n")
+    code, summary = load().run_base_tests("base", repo)
+    assert code == 1 and "locked tests not run: 1 skipped or expected to fail" in summary, summary
+
+
+def test_s7_84_approved_helper_brings_its_new_imports_and_helpers(repo: Path) -> None:
+    edit(repo, "the fixed text", "a changed text", name="product.txt")
+    (repo / "product.json").write_text('{"text": "still the fixed text"}\n', encoding="utf-8")
+    edit(
+        repo,
+        '    return (Path(__file__).resolve().parent.parent / "product.txt").read_text(encoding="utf-8")\n',
+        "    return _load()\n",
+    )
+    append(
+        repo,
+        "\nimport json\n\n\ndef _load() -> str:\n"
+        '    return json.loads((Path(__file__).resolve().parent.parent / "product.json").read_text())["text"]\n',
+    )
+    (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::helper S7-99\n", encoding="utf-8")
+    assert found(repo) == []
+    assert base_run(repo) == 0
+
+
 # The command.
 
 

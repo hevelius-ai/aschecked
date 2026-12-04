@@ -32,6 +32,7 @@ import sys
 import tempfile
 import tomllib
 from pathlib import Path
+from xml.etree import ElementTree
 
 OVERRIDES = "tests/locked-changes.txt"
 SETTINGS_FILES = {"pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg"}
@@ -97,37 +98,86 @@ def locked_names(body: list[ast.stmt], prefix: str = "") -> set[str]:
     return names
 
 
+HOOKS = {
+    *(f"{when}_{scope}" for when in ("setup", "teardown") for scope in ("module", "function", "method", "class")),
+    *("setup", "teardown", "setUp", "tearDown", "setUpClass", "tearDownClass", "setUpModule", "tearDownModule"),
+}
+INDIRECT = {"globals", "locals", "vars", "setattr", "delattr", "exec", "eval", "__import__"}
+
+
+def is_autouse_fixture(stmt: ast.stmt) -> bool:
+    """A function under a decorator call with `autouse=` set to anything but a false constant."""
+    if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return False
+    calls = [dec for dec in stmt.decorator_list if isinstance(dec, ast.Call)]
+    keywords = [k for dec in calls for k in dec.keywords if k.arg == "autouse"]
+    return any(not (isinstance(k.value, ast.Constant) and not k.value.value) for k in keywords)
+
+
+def rebinds_indirectly(stmt: ast.stmt) -> bool:
+    """Code run when the file loads that can bind names without a plain definition: `globals()`, `setattr`, `:=`."""
+    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        parts = [*stmt.decorator_list, *stmt.args.defaults, *[d for d in stmt.args.kw_defaults if d]]
+    elif isinstance(stmt, ast.ClassDef):
+        parts = [*stmt.decorator_list, *stmt.bases, *[k.value for k in stmt.keywords]]
+    else:
+        parts = [stmt]
+    for node in (node for part in parts for node in ast.walk(part)):
+        if isinstance(node, ast.NamedExpr):
+            return True
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in INDIRECT:
+            return True
+        if isinstance(node, ast.Attribute) and node.attr in ("__dict__", "modules"):
+            return True
+    return False
+
+
+def counts(body: list[ast.stmt]) -> dict[str, int]:
+    found = {}
+    for stmt in body:
+        for name in bound_names(stmt):
+            found[name] = found.get(name, 0) + 1
+    return found
+
+
 def body_problems(path: str, base: list[ast.stmt], head: list[ast.stmt], allowed: set[str], prefix: str = "") -> list:
     base_dumps = {ast.dump(stmt) for stmt in base}
     base_classes = {stmt.name: stmt for stmt in base if isinstance(stmt, ast.ClassDef)}
-    locked = {name for stmt in base for name in bound_names(stmt)}
+    base_counts, head_counts = counts(base), counts(head)
+    locked = set(base_counts)
     where = f"statement in `{prefix[:-1]}`" if prefix else "top-level statement"
-    problems, seen, added = [], set(), {}
+    problems = []
     for stmt in head:
         names = bound_names(stmt)
-        seen.update(names)
         if ast.dump(stmt) in base_dumps:
             continue
+        line = f"{path}:{stmt.lineno}"
         if not names:
-            problems.append(f"{path}:{stmt.lineno}: a new {where} that defines nothing")
+            problems.append(f"{line}: a new {where} that defines nothing")
+        if rebinds_indirectly(stmt):
+            problems.append(f"{line}: a new statement that rebinds names indirectly")
         for name in names:
             full = prefix + name
-            added[name] = added.get(name, 0) + 1
             old = base_classes.get(name)
+            if name in HOOKS:
+                problems.append(f"{line}: a new setup or teardown hook `{full}`")
+            elif is_autouse_fixture(stmt):
+                problems.append(f"{line}: a new autouse fixture `{full}` runs around every test")
             if name.startswith("pytestmark"):
-                problems.append(
-                    f"{path}:{stmt.lineno}: `{full}` marks every test in the {'class' if prefix else 'file'}"
-                )
+                problems.append(f"{line}: `{full}` marks every test in the {'class' if prefix else 'file'}")
             elif name not in locked or f"{path}::{full}" in allowed:
                 continue
             elif isinstance(stmt, ast.ClassDef) and old and class_header(old) == class_header(stmt):
                 problems += body_problems(path, old.body, stmt.body, allowed, f"{full}.")
             else:
-                problems.append(f"{path}:{stmt.lineno}: locked `{full}` changed")
-    for name in sorted(locked - seen):
-        if f"{path}::{prefix}{name}" not in allowed:
+                problems.append(f"{line}: locked `{full}` changed")
+    for name in sorted(locked):
+        allowed_here = f"{path}::{prefix}{name}" in allowed
+        if name not in head_counts and not allowed_here:
             problems.append(f"{path}: locked `{prefix}{name}` removed")
-    for name, count in sorted(added.items()):
+        elif head_counts.get(name, 0) > base_counts[name] and not allowed_here:
+            problems.append(f"{path}: locked `{prefix}{name}` is defined more than once")
+    for name, count in sorted(head_counts.items()):
         if name not in locked and count > 1:
             problems.append(f"{path}: `{prefix}{name}` is defined more than once")
     return problems
@@ -186,23 +236,48 @@ def static_problems(base: str, root: Path) -> tuple[list[str], int]:
     return found, len(test_files)
 
 
+def helper_for_approval(stmt: ast.stmt, locked: set[str]) -> bool:
+    """A new statement an approved helper may need: an import or a definition with only new, non-test names."""
+    names = bound_names(stmt)
+    plain = isinstance(
+        stmt, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Assign)
+    )
+    return (
+        plain
+        and bool(names)
+        and not any(name in locked or name.lower().startswith("test") or name in HOOKS for name in names)
+        and not is_autouse_fixture(stmt)
+        and not rebinds_indirectly(stmt)
+    )
+
+
 def with_approved(base_source: str, head_source: str, names: set[str]) -> str:
-    """BASE's test file with each approved top-level statement replaced by the pull request's (or removed)."""
+    """BASE's test file with each approved top-level statement replaced by the pull request's (or removed), and the
+    pull request's new imports and helpers added after BASE's imports, so an approved helper finds what it uses."""
     lines, head_lines = base_source.splitlines(keepends=True), head_source.splitlines(keepends=True)
+    base_body, head_body = ast.parse(base_source).body, ast.parse(head_source).body
 
     def span(stmt: ast.stmt) -> tuple[int, int]:
         decorators = [node.lineno for node in getattr(stmt, "decorator_list", [])]
         return min([stmt.lineno, *decorators]) - 1, stmt.end_lineno
 
-    newest = {name: stmt for stmt in ast.parse(head_source).body for name in bound_names(stmt)}
+    def text(stmt: ast.stmt) -> str:
+        return "".join(head_lines[slice(*span(stmt))])
+
+    newest = {name: stmt for stmt in head_body for name in bound_names(stmt)}
+    locked = set(counts(base_body))
     edits = []
-    for stmt in ast.parse(base_source).body:
+    for stmt in base_body:
         hit = [name for name in bound_names(stmt) if name in names]
         if hit:
             new = newest.get(hit[0])
-            edits.append((*span(stmt), "".join(head_lines[slice(*span(new))]) if new else ""))
-    for start, end, text in sorted(edits, reverse=True):
-        lines[start:end] = [text]
+            edits.append((*span(stmt), text(new) if new else ""))
+    imports = [stmt.end_lineno for stmt in base_body if isinstance(stmt, (ast.Import, ast.ImportFrom))]
+    added = [text(stmt) for stmt in head_body if helper_for_approval(stmt, locked)]
+    at = max(imports, default=0)
+    edits.append((at, at, "".join(f"\n{block}" for block in added)))
+    for start, end, new_text in sorted(edits, key=lambda edit: (edit[0], edit[1]), reverse=True):
+        lines[start:end] = [new_text]
     return "".join(lines)
 
 
@@ -240,14 +315,26 @@ def run_base_tests(base: str, root: Path) -> tuple[int, str]:
         git(work, "init", "-q")
         git(work, "add", "-A")
         env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
+        report = Path(tempfile.mkdtemp()) / "base-run.xml"
         command = [sys.executable, "-m", "pytest", "-c", "pyproject.toml", "--rootdir", ".", "-p", "no:cacheprovider"]
         run = subprocess.run(
-            [*command, *leave_out, "tests"], cwd=work, env=env, capture_output=True, text=True, encoding="utf-8"
+            [*command, f"--junitxml={report}", *leave_out, "tests"],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
         )
+    # A locked test that is skipped or expected to fail did not run: a skip that slipped into BASE is caught here.
+    not_run = len(ElementTree.parse(report).getroot().findall(".//testcase/skipped")) if report.is_file() else 0
+    shutil.rmtree(report.parent, ignore_errors=True)
     lines = run.stdout.strip().splitlines()
+    summary = lines[-1] if lines else run.stderr.strip()
     # Exit code 5 is "no tests collected": fine only when owner approvals left every locked test out.
-    passed = run.returncode == 0 or (run.returncode == 5 and bool(leave_out))
-    return (0 if passed else 1), (lines[-1] if lines else run.stderr.strip())
+    passed = (run.returncode == 0 or (run.returncode == 5 and bool(leave_out))) and not not_run
+    if not_run:
+        summary += f"; locked tests not run: {not_run} skipped or expected to fail"
+    return (0 if passed else 1), summary
 
 
 def main(argv: list[str] | None = None) -> int:
