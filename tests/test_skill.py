@@ -881,19 +881,35 @@ def test_s7_79_stacks_section() -> None:
     assert "only when the product itself calls a model" in flat(stacks_section("AI features and agents"))
 
 
+# PR #11 review round 1 (MEDIUM 1): each item is pinned in its own bullet, with the words that make it a check;
+# (LOW 2) the last bullet is labelled by the criterion's own words, "AI calls".
+S7_79_ITEMS = {
+    "Outside text": (
+        "text the owner does not control (user input, uploads, web pages, emails, other users' content)",
+        "can reach a model holding tools, other users' data or secrets",
+        "what stops it from steering those tools",
+        "is not a control",
+    ),
+    "The model's answer": (
+        "placed into a database query, a shell command, a page as HTML, a link or a file path",
+        "without a check",
+    ),
+    "System prompt": ("whether it holds a secret", "a sentence in it is the only access rule"),
+    "Tools, connectors and agent settings": ("each one's reach and token scopes", "against what the feature needs"),
+    "Shared between users": (
+        "memory, caches, search indexes or logs",
+        "where one user's content can come back to another",
+    ),
+    "AI calls": ("a spend cap per user", "what personal data is written to logs or outside tools"),
+}
+
+
 def test_s7_79_checklist_items() -> None:
-    body = flat(stacks_section("AI features and agents"))
-    for item, phrases in {
-        "outside text": ("user input", "uploads", "web pages", "emails", "other users' content", "steering"),
-        "what the text can reach": ("tools", "other users' data", "secrets"),
-        "the model's answer": ("database query", "shell command", "page as HTML", "a link", "a file path"),
-        "system prompt": ("system prompt", "holds a secret", "the only access rule"),
-        "tool reach": ("connectors", "agent settings", "reach", "token scopes", "what the feature needs"),
-        "shared between users": ("memory", "caches", "search indexes", "logs", "come back to another"),
-        "per user": ("spend cap per user", "personal data", "outside tools"),
-    }.items():
+    bullets = stacks_bullets("AI features and agents")
+    assert list(bullets) == list(S7_79_ITEMS)
+    for label, phrases in S7_79_ITEMS.items():
         for phrase in phrases:
-            assert phrase in body, f"{item}: {phrase}"
+            assert phrase in bullets[label], f"{label}: {phrase}"
 
 
 def test_s7_79_points_to_area_4_without_repeating() -> None:
@@ -901,7 +917,15 @@ def test_s7_79_points_to_area_4_without_repeating() -> None:
     assert "Area 4 of step 4" in body
     area_4 = re.search(r"^\s*4\. AI-specific:(.*)$", section("Steps"), re.M)
     assert area_4, "area 4 of step 4 is gone or renamed"
-    for phrase in ("keys shipped inside apps", "retired model names", "invented output", "sent to model providers"):
+    # All six of area 4's items (PR #11 review round 1: two were missing).
+    for phrase in (
+        "keys shipped inside apps",
+        "no spend limit",
+        "retired model names",
+        "invented output",
+        "sent to model providers",
+        "agent tools that act without a real confirmation",
+    ):
         assert phrase in area_4.group(1), f"area 4 changed: {phrase}"
         assert phrase not in body, f"repeats area 4: {phrase}"
 

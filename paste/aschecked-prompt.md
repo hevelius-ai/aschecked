@@ -190,4 +190,4 @@ Use only when the product itself calls a model. Area 4 of step 4 in the method a
 - **System prompt:** whether it holds a secret, or a sentence in it is the only access rule.
 - **Tools, connectors and agent settings:** each one's reach and token scopes, against what the feature needs.
 - **Shared between users:** memory, caches, search indexes or logs where one user's content can come back to another.
-- **Per user:** a spend cap per user on AI calls; what personal data is written to logs or outside tools.
+- **AI calls:** a spend cap per user on AI calls; what personal data is written to logs or outside tools.
