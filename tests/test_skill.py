@@ -933,3 +933,52 @@ def test_s7_79_points_to_area_4_without_repeating() -> None:
 def test_s7_79_skill_keeps_800_characters_free() -> None:
     # Story 0 of the proposal: the two new core-rule lines leave at least 800 characters under test_under_5000_tokens.
     assert len(skill_text()) <= 19999 - 800
+
+
+# S7-80 (owner, 4 Dec 2026, security lens proposal story 3; decisions S7-77 D3A and D4A): two scan suggestions and
+# four traps in references/scans.md. Commands and what each tool sends were checked at the tools' own documentation
+# (docs.semgrep.dev cli-reference and metrics; github.com/pypa/pip-audit README) on 4 Dec 2026. Written before the
+# text and seen failing.
+SCANS_MD = SKILL_DIR / "references" / "scans.md"
+
+
+def scans_text() -> str:
+    return SCANS_MD.read_text(encoding="utf-8")
+
+
+def test_s7_80_scan_rows() -> None:
+    rows = [line for line in scans_text().splitlines() if line.startswith("| ")]
+    semgrep = [row for row in rows if "`semgrep scan --config auto`" in row]
+    assert len(semgrep) == 1, "no Semgrep row"
+    assert "sends the project's address and usage data to Semgrep" in semgrep[0]
+    pip_audit = [row for row in rows if "`pip-audit -r requirements.txt --no-deps --disable-pip`" in row]
+    assert len(pip_audit) == 1, "no pip-audit row"
+    assert "every line is pinned to an exact version" in pip_audit[0]
+    assert "sends the package list to PyPI" in pip_audit[0]
+
+
+def test_s7_80_traps() -> None:
+    traps = flat(scans_text().split("## Traps", 1)[1])
+    for phrase in (
+        # A framework's built-in protection counts and is cited by its setting.
+        "**Framework protections count:**",
+        "cite it by its setting",
+        # A missing rate limit or header ranks below an access or money problem.
+        "**Missing basics rank lower:**",
+        "a missing limit on how often or a missing header ranks below",
+        # D3A: static-analysis tools are suggested, never run.
+        "**Static analysis is suggested, never run:**",
+        "`.semgrepignore`",
+        # D4A: a scan of a live site is run only by the owner, on the owner's own site.
+        "**Live sites are the owner's:**",
+        "only by the owner, on the owner's own site",
+        "the review never sends",
+    ):
+        assert phrase in traps, phrase
+
+
+def test_s7_80_scanner_step_unchanged() -> None:
+    # D3A: step 6 still runs only gitleaks, osv-scanner and npm audit, and never a static-analysis tool.
+    steps = flat(section("Steps"))
+    assert "semgrep" not in steps.lower()
+    assert "Never install a scanner." in steps
