@@ -573,6 +573,16 @@ def test_s7_84_a_test_run_more_than_once_must_pass_every_time(repo: Path, tmp_pa
     assert code == 1 and "locked tests that did not pass: 1 of 3" in summary, summary
 
 
+def test_s7_84_known_limit_code_that_changes_what_a_locked_test_receives(repo: Path) -> None:
+    # Owner decision S7-84 D14 (5 Dec 2026): a stated known limit, not another refused form (playbook 2.5). A new
+    # `pytest_generate_tests` in a locked file can feed a locked test's arguments other values; the check accepts the
+    # addition, and the review reads test files for it. If this test starts failing, the limit has closed: update the
+    # module docstring.
+    append(repo, "\n\ndef pytest_generate_tests(metafunc) -> None:\n    pass\n")
+    assert found(repo) == []
+    assert head_run(repo)[0] == 0 and base_run(repo) == 0
+
+
 # The command.
 
 

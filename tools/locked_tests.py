@@ -34,7 +34,8 @@ uses (directly or through each other) placed just before it, and nothing else ch
 
 Known limit: code the pull request adds that makes a locked test pass without testing the product (a fixture or other
 code that changes what the test sees) is not an outcome a test report can show. The common forms are refused above, and
-the review reads the rest.
+the review reads the rest: for example a new `pytest_generate_tests` that feeds a locked test other values (owner
+decision S7-84 D14, shown by test_s7_84_known_limit_code_that_changes_what_a_locked_test_receives).
 """
 
 import ast
