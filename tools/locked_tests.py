@@ -412,10 +412,10 @@ def run_pytest(work: Path, settings: str, args: list[str], expected: dict[tuple[
     (folder / "pyproject.toml").write_text(settings, encoding="utf-8")
     report = folder / "report.xml"
     env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
     # Isolated (-I): the folder pytest starts in is not on the import path, so no file the pull request adds (a
-    # pytest.py, a sitecustomize.py) can run in place of pytest or before it.
-    command = [sys.executable, "-I", "-m", "pytest", "-c", str(folder / "pyproject.toml"), "--rootdir", "."]
+    # pytest.py, a sitecustomize.py) can run in place of pytest or before it. -B: no bytecode written in the checkout
+    # (-I ignores PYTHONDONTWRITEBYTECODE).
+    command = [sys.executable, "-I", "-B", "-m", "pytest", "-c", str(folder / "pyproject.toml"), "--rootdir", "."]
     run = subprocess.run(
         [*command, "-p", "no:cacheprovider", "--noconftest", f"--junitxml={report}", *args],
         cwd=work,

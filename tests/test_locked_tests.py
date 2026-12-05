@@ -535,6 +535,12 @@ def test_s7_84_an_approved_helper_brings_only_what_it_uses(repo: Path) -> None:
     assert base_run(repo) == 1
 
 
+def test_s7_84_the_head_run_writes_no_bytecode_into_the_checkout(repo: Path) -> None:
+    # Outcome check round 2 MEDIUM 3: `-I` ignores PYTHONDONTWRITEBYTECODE, so the runs say so with `-B` instead.
+    assert head_run(repo)[0] == 0
+    assert not list(repo.rglob("__pycache__")), list(repo.rglob("__pycache__"))
+
+
 def test_s7_84_a_root_pytest_cannot_replace_pytest_in_either_run(repo: Path) -> None:
     # Round 1 (outcome check) HIGH 1: a pytest.py the pull request adds would run in place of pytest and could write a
     # report of passes; pytest runs isolated (`python -I`), so the folder it starts in is not on the import path.
