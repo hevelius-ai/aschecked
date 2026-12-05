@@ -378,13 +378,13 @@ def test_s7_84_base_run_fails_on_a_skipped_locked_test(repo: Path) -> None:
         repo, "\nimport pytest\n\n\n@pytest.fixture(autouse=True)\ndef _skip_all() -> None:\n    pytest.skip('x')\n"
     )
     code, summary = load().run_base_tests("base", repo)
-    assert code == 1 and "locked tests not run: 2 skipped or expected to fail" in summary, summary
+    assert code == 1 and "locked tests that did not pass: 2 of 2" in summary, summary
 
 
 def test_s7_84_base_run_fails_on_an_expected_failure(repo: Path) -> None:
     commit_base(repo, "\nimport pytest\n\n\n@pytest.mark.xfail\ndef test_three() -> None:\n    assert False\n")
     code, summary = load().run_base_tests("base", repo)
-    assert code == 1 and "locked tests not run: 1 skipped or expected to fail" in summary, summary
+    assert code == 1 and "locked tests that did not pass: 1 of 3" in summary, summary
 
 
 def test_s7_84_approved_helper_brings_its_new_imports_and_helpers(repo: Path) -> None:
@@ -405,6 +405,118 @@ def test_s7_84_approved_helper_brings_its_new_imports_and_helpers(repo: Path) ->
     assert base_run(repo) == 0
 
 
+# Round 4 (owner D13A, 5 Dec 2026; playbook 2.1 and 2.5): the outcome, not a list of forms. Every locked test must
+# appear as passed in the JUnit report, in the base run and in a head run of the pull request's own copies.
+
+
+def head_run(repo: Path) -> tuple[int, str]:
+    return load().run_head_tests("base", repo)
+
+
+def test_s7_84_head_run_passes_on_an_unchanged_repository(repo: Path) -> None:
+    code, summary = head_run(repo)
+    assert code == 0 and "2 locked tests passed" in summary, summary
+
+
+def test_s7_84_never_collected_locked_tests_fail_in_the_head_run(repo: Path) -> None:
+    # Round 4 HIGH 1: pytest drops these tests without a skip, so only their absence from the report shows it.
+    append(repo, "\n__test__ = False\n")
+    code, summary = head_run(repo)
+    assert code == 1 and "locked tests that did not pass: 2 of 2" in summary, summary
+    assert any("a new `__test__` changes which tests pytest collects" in line for line in found(repo))
+
+
+def test_s7_84_a_constructor_or_test_flag_in_a_locked_class_fails(repo: Path) -> None:
+    edit(repo, "class TestGroup:\n", "class TestGroup:\n    def __init__(self) -> None:\n        self.cache = {}\n\n")
+    code, summary = head_run(repo)
+    assert code == 1 and "locked tests that did not pass: 1 of 2" in summary, summary
+    assert any("a constructor in locked test class `TestGroup`" in line for line in found(repo))
+    edit(repo, "    def __init__(self) -> None:\n        self.cache = {}\n", "    __test__ = False\n")
+    code, summary = head_run(repo)
+    assert code == 1 and "locked tests that did not pass: 1 of 2" in summary, summary
+    assert any("a new `TestGroup.__test__` changes which tests" in line for line in found(repo))
+
+
+def test_s7_84_base_run_fails_on_a_locked_test_never_collected(repo: Path) -> None:
+    # One that slipped into BASE: the base run lists BASE's tests from its code, so a missing one fails.
+    commit_base(repo, "\n__test__ = False\n")
+    code, summary = load().run_base_tests("base", repo)
+    assert code == 1 and "locked tests that did not pass: 2 of 2" in summary, summary
+
+
+def test_s7_84_a_missing_report_fails(repo: Path) -> None:
+    # Premortem 1, a check silently does not run: pytest stops on a bad option before it writes any report.
+    edit(repo, 'addopts = "-q"', 'addopts = "-q --no-such-option"', name="pyproject.toml")
+    commit(repo, "a broken setting in the base")
+    for run in (load().run_base_tests, load().run_head_tests):
+        code, summary = run("base", repo)
+        assert code == 1 and "locked tests that did not pass: 2 of 2" in summary, summary
+
+
+def test_s7_84_custom_collection_settings_fail(repo: Path) -> None:
+    # Premortem 3: the list of locked tests follows pytest's default names; a base that changes them is not trusted.
+    edit(repo, 'addopts = "-q"', 'addopts = "-q"\npython_functions = ["check_*"]', name="pyproject.toml")
+    commit(repo, "custom names in the base")
+    for run in (load().run_base_tests, load().run_head_tests):
+        code, summary = run("base", repo)
+        assert code == 1 and "sets its own python_functions" in summary, summary
+
+
+def test_s7_84_plugins_fixtures_in_locked_classes_and_aliased_autouse_fail(repo: Path) -> None:
+    # Forms an outcome cannot prove: code that changes what a locked test sees can make it pass (a stated limit; the
+    # review reads the rest).
+    append(repo, "\nimport pytest\npytest_plugins = ['tools.quiet']\n_auto = pytest.fixture(autouse=True)\n")
+    edit(
+        repo,
+        "class TestGroup:\n",
+        "class TestGroup:\n    @pytest.fixture\n    def repo(self) -> str:\n        return ''\n\n",
+    )
+    problems = found(repo)
+    assert any("`pytest_plugins` loads plugin code" in line for line in problems)
+    assert any("a new autouse fixture `_auto` runs around every test" in line for line in problems)
+    assert any("a new fixture `TestGroup.repo` inside a locked class" in line for line in problems)
+
+
+def test_s7_84_head_run_leaves_out_approved_tests_and_removed_files(repo: Path) -> None:
+    edit(repo, "the fixed text", "a changed text", name="product.txt")
+    (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::test_one S7-99\n", encoding="utf-8")
+    code, summary = head_run(repo)
+    assert code == 0 and "1 locked tests passed" in summary, summary
+    (repo / "tests" / "test_a.py").unlink()
+    (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::* S7-99\n", encoding="utf-8")
+    assert head_run(repo) == (0, "no locked tests left to run")
+
+
+def test_s7_84_approved_helper_may_use_a_constant_defined_after_the_imports(repo: Path) -> None:
+    # Round 4 MEDIUM 2: new helpers go just before the approved statement, and a new `from __future__` stays out.
+    edit(repo, "the fixed text", "a changed text", name="product.txt")
+    (repo / "product2.txt").write_text("still the fixed text\n", encoding="utf-8")
+    edit(repo, '"""Locked checks."""\n', '"""Locked checks."""\n\nfrom __future__ import annotations\n')
+    edit(
+        repo,
+        '    return (Path(__file__).resolve().parent.parent / "product.txt").read_text(encoding="utf-8")\n',
+        '    return (Path(__file__).resolve().parent.parent / NAME_FILE).read_text(encoding="utf-8")\n',
+    )
+    edit(
+        repo,
+        'PHRASE = "fixed text"\n',
+        'PHRASE = "fixed text"\nNAME_FILE = PHRASE.replace("fixed text", "product2.txt")\n',
+    )
+    (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::helper S7-99\n", encoding="utf-8")
+    assert found(repo) == []
+    assert base_run(repo) == 0
+
+
+def test_s7_84_carried_helpers_leave_out_dunders_and_pytest_names(repo: Path) -> None:
+    edit(repo, '.read_text(encoding="utf-8")', '.read_text(encoding="utf-8").strip()')
+    append(repo, "\n__test__ = False\npytest_plugins = []\n_EXTRA = 1\n")
+    (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::helper S7-99\n", encoding="utf-8")
+    base = (repo / "tests" / "test_a.py").read_text(encoding="utf-8")
+    rebuilt = load().with_approved(BASE_TEST, base, {"helper"})
+    assert "_EXTRA = 1" in rebuilt and "__test__" not in rebuilt and "pytest_plugins" not in rebuilt
+    assert base_run(repo) == 0
+
+
 # The command.
 
 
@@ -412,12 +524,13 @@ def test_s7_84_main_compares_with_the_given_base(repo: Path, monkeypatch, capsys
     monkeypatch.chdir(repo)
     assert load().main(["base"]) == 0
     out = capsys.readouterr().out
-    assert "locked tests: 1 test files in base, 0 problems; base tests passed" in out
+    assert "locked tests: 1 test files in base, 0 problems; base tests passed; head tests passed" in out
+    assert "head tests: " in out and "2 locked tests passed" in out
     edit(repo, 'PHRASE = "fixed text"', 'PHRASE = "other"')
     edit(repo, "the fixed text", "a changed text", name="product.txt")
     assert load().main(["base"]) == 1
     out = capsys.readouterr().out
-    assert "locked `PHRASE` changed" in out and "1 problems; base tests failed" in out
+    assert "locked `PHRASE` changed" in out and "1 problems; base tests failed; head tests failed" in out
 
 
 def test_s7_84_main_without_a_base_says_so(capsys) -> None:
