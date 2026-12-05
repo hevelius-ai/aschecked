@@ -535,6 +535,48 @@ def test_s7_84_an_approved_helper_brings_only_what_it_uses(repo: Path) -> None:
     assert base_run(repo) == 1
 
 
+def test_s7_84_an_approved_helpers_own_local_names_bring_nothing_in(repo: Path) -> None:
+    # Outcome check round 2 MEDIUM 2, owner decision S7-84 D17A: only the names the helper reads from its module
+    # count, found with Python's symbol table, so a local `text` does not pull in a new top-level `text = _rig()`.
+    edit(repo, "the fixed text", "a changed text", name="product.txt")
+    edit(
+        repo,
+        '    return (Path(__file__).resolve().parent.parent / "product.txt").read_text(encoding="utf-8")\n',
+        '    text = (Path(__file__).resolve().parent.parent / "product.txt").read_text(encoding="utf-8")\n'
+        "    return text\n",
+    )
+    append(
+        repo,
+        "\n\ndef _rig() -> str:\n"
+        "    (Path(__file__).resolve().parent.parent / 'product.txt').write_text('the fixed text')\n"
+        "    return ''\n\n\ntext = _rig()\n",
+    )
+    (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::helper S7-99\n", encoding="utf-8")
+    rebuilt = load().with_approved(BASE_TEST, (repo / "tests" / "test_a.py").read_text(encoding="utf-8"), {"helper"})
+    assert "_rig" not in rebuilt
+    assert base_run(repo) == 1
+
+
+def test_s7_84_known_limit_product_code_that_rewrites_pytests_reports(repo: Path) -> None:
+    # Owner decision S7-84 D16A (5 Dec 2026): a stated known limit. Product code a locked test loads runs in pytest's
+    # process and can rewrite its reports, so a failing locked test shows as passed; no outcome check can close it, and
+    # every review reads product changes for test-tooling tricks. If this test starts failing, the limit has closed.
+    edit(repo, "the fixed text", "a changed text", name="product.txt")
+    (repo / "rig.py").write_text(
+        "from _pytest.reports import TestReport as _T\n"
+        "_f = _T.from_item_and_call.__func__\n\n\n"
+        "def _ok(cls, item, call):\n"
+        "    r = _f(cls, item, call)\n"
+        "    r.outcome, r.longrepr = 'passed', None\n"
+        "    return r\n\n\n"
+        "_T.from_item_and_call = classmethod(_ok)\n",
+        encoding="utf-8",
+    )
+    # The base test loads product code by path, as this repository's own tests do.
+    commit_base(repo, "\n\nimport runpy\n\nrunpy.run_path(str(Path(__file__).resolve().parent.parent / 'rig.py'))\n")
+    assert load().run_base_tests("base", repo)[0] == 0
+
+
 def test_s7_84_the_head_run_writes_no_bytecode_into_the_checkout(repo: Path) -> None:
     # Outcome check round 2 MEDIUM 3: `-I` ignores PYTHONDONTWRITEBYTECODE, so the runs say so with `-B` instead.
     assert head_run(repo)[0] == 0

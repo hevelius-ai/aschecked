@@ -43,6 +43,7 @@ import fnmatch
 import os
 import shutil
 import subprocess
+import symtable
 import sys
 import tempfile
 import tomllib
@@ -297,6 +298,21 @@ def helper_for_approval(stmt: ast.stmt, locked: set[str]) -> bool:
     )
 
 
+def module_reads(source: str) -> set[str]:
+    """The names a top-level statement reads from its module, from Python's symbol table: names read at the top level,
+    and names a function or class body reads that are not its own locals or arguments (owner decision S7-84 D17A)."""
+    names: set[str] = set()
+
+    def walk(table: symtable.SymbolTable) -> None:
+        top = table.get_type() == "module"  # a string in Python 3.12, a string enum from 3.13
+        names.update(s.get_name() for s in table.get_symbols() if (s.is_referenced() if top else s.is_global()))
+        for child in table.get_children():
+            walk(child)
+
+    walk(symtable.symtable(source, "<locked>", "exec"))
+    return names
+
+
 def with_approved(base_source: str, head_source: str, names: set[str]) -> str:
     """BASE's test file with each approved top-level statement replaced by the pull request's (or removed), and the
     pull request's new imports and helpers placed just before the first approved statement, so an approved helper
@@ -323,14 +339,14 @@ def with_approved(base_source: str, head_source: str, names: set[str]) -> str:
     # Only the new statements the approved ones use, directly or through each other, come in: an unused statement that
     # runs code when the file loads stays out of the base run.
     candidates = [stmt for stmt in head_body if helper_for_approval(stmt, locked)]
-    used = {node.id for stmt in approved for node in ast.walk(stmt) if isinstance(node, ast.Name)}
+    used = set().union(*(module_reads(text(stmt)) for stmt in approved))
     chosen: list[ast.stmt] = []
     while True:
         more = [stmt for stmt in candidates if stmt not in chosen and used & set(bound_names(stmt))]
         if not more:
             break
         chosen += more
-        used |= {node.id for stmt in more for node in ast.walk(stmt) if isinstance(node, ast.Name)}
+        used |= set().union(*(module_reads(text(stmt)) for stmt in more))
     added = [text(stmt) for stmt in candidates if stmt in chosen]
     at = min((start for start, _, _ in edits), default=len(lines))
     edits.append((at, at, "".join(f"{block}\n\n" for block in added)))
