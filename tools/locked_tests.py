@@ -19,17 +19,18 @@ Acceptance tests are locked once agreed: changing one is an owner decision. Two 
    listed from BASE's code (each `test*` function and each `test*` method of a `Test*` class in a `test_*.py` or
    `*_test.py` file), and each must appear as passed, with no failure, error or skip, in pytest's JUnit report of two
    runs. The base run runs BASE's own test files in a fresh git folder holding the pull request's other tracked files
-   but no conftest.py or pytest settings file, so anything the pull request adds is not in it. The head run runs the
-   pull request's own copies of those files in its checkout, so an addition that stops a locked test from being
-   collected fails in the pull request that adds it. Both use BASE's pyproject.toml as pytest's only settings file, no
+   but no conftest.py or pytest settings file, so no test file the pull request adds or changes is in it. The head
+   run runs the pull request's own copies of those files in its checkout, so an addition that stops a locked test
+   from being collected fails in the pull request that adds it. Both run pytest isolated (`python -I`, so no file the
+   pull request adds can replace pytest or load before it), with BASE's pyproject.toml as its only settings file, no
    conftest.py, and no PYTEST_ variable. A missing report fails, and so does a BASE that sets its own python_files,
    python_classes or python_functions, as its locked tests could not be listed.
 
 A change the owner approved is listed in tests/locked-changes.txt, one per line, as `<path>::<name> <decision id>`:
 a top-level name, `Class.test_method`, or `<path>::*` for a removed file. A line counts only in the pull request that
 adds it, and must name something locked in BASE. An approved test is left out of both runs; an approved helper,
-constant or class is run in its new form (or left out, if removed) inside the base tests, with the new helpers it uses
-placed just before it, and nothing else changes.
+constant or class is run in its new form (or left out, if removed) inside the base tests, with the new statements it
+uses (directly or through each other) placed just before it, and nothing else changes.
 
 Known limit: code the pull request adds that makes a locked test pass without testing the product (a fixture or other
 code that changes what the test sees) is not an outcome a test report can show. The common forms are refused above, and
@@ -311,13 +312,25 @@ def with_approved(base_source: str, head_source: str, names: set[str]) -> str:
 
     newest = {name: stmt for stmt in head_body for name in bound_names(stmt)}
     locked = set(counts(base_body))
-    edits = []
+    edits, approved = [], []
     for stmt in base_body:
         hit = [name for name in bound_names(stmt) if name in names]
         if hit:
             new = newest.get(hit[0])
             edits.append((*span(stmt), text(new) if new else ""))
-    added = [text(stmt) for stmt in head_body if helper_for_approval(stmt, locked)]
+            approved += [new] if new else []
+    # Only the new statements the approved ones use, directly or through each other, come in: an unused statement that
+    # runs code when the file loads stays out of the base run.
+    candidates = [stmt for stmt in head_body if helper_for_approval(stmt, locked)]
+    used = {node.id for stmt in approved for node in ast.walk(stmt) if isinstance(node, ast.Name)}
+    chosen: list[ast.stmt] = []
+    while True:
+        more = [stmt for stmt in candidates if stmt not in chosen and used & set(bound_names(stmt))]
+        if not more:
+            break
+        chosen += more
+        used |= {node.id for stmt in more for node in ast.walk(stmt) if isinstance(node, ast.Name)}
+    added = [text(stmt) for stmt in candidates if stmt in chosen]
     at = min((start for start, _, _ in edits), default=len(lines))
     edits.append((at, at, "".join(f"{block}\n\n" for block in added)))
     for start, end, new_text in sorted(edits, key=lambda edit: (edit[0], edit[1]), reverse=True):
@@ -399,7 +412,9 @@ def run_pytest(work: Path, settings: str, args: list[str], expected: dict[tuple[
     report = folder / "report.xml"
     env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    command = [sys.executable, "-m", "pytest", "-c", str(folder / "pyproject.toml"), "--rootdir", "."]
+    # Isolated (-I): the folder pytest starts in is not on the import path, so no file the pull request adds (a
+    # pytest.py, a sitecustomize.py) can run in place of pytest or before it.
+    command = [sys.executable, "-I", "-m", "pytest", "-c", str(folder / "pyproject.toml"), "--rootdir", "."]
     run = subprocess.run(
         [*command, "-p", "no:cacheprovider", "--noconftest", f"--junitxml={report}", *args],
         cwd=work,

@@ -508,13 +508,69 @@ def test_s7_84_approved_helper_may_use_a_constant_defined_after_the_imports(repo
 
 
 def test_s7_84_carried_helpers_leave_out_dunders_and_pytest_names(repo: Path) -> None:
-    edit(repo, '.read_text(encoding="utf-8")', '.read_text(encoding="utf-8").strip()')
-    append(repo, "\n__test__ = False\npytest_plugins = []\n_EXTRA = 1\n")
+    edit(repo, '.read_text(encoding="utf-8")', '.read_text(encoding="utf-8").strip() + _EXTRA')
+    append(repo, "\n__test__ = False\npytest_plugins = []\n_EXTRA = _SUFFIX\n_SUFFIX = ''\n")
     (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::helper S7-99\n", encoding="utf-8")
     base = (repo / "tests" / "test_a.py").read_text(encoding="utf-8")
     rebuilt = load().with_approved(BASE_TEST, base, {"helper"})
-    assert "_EXTRA = 1" in rebuilt and "__test__" not in rebuilt and "pytest_plugins" not in rebuilt
-    assert base_run(repo) == 0
+    assert "__test__" not in rebuilt and "pytest_plugins" not in rebuilt
+    # Round 1 (outcome check) HIGH 2: only what the approved helper uses comes in, through every step of what it uses.
+    assert "_EXTRA = _SUFFIX" in rebuilt and "_SUFFIX = ''" in rebuilt
+
+
+def test_s7_84_an_approved_helper_brings_only_what_it_uses(repo: Path) -> None:
+    # Round 1 (outcome check) HIGH 2: an unused new statement that runs code when the file loads stays out of the base
+    # run, so it cannot change the product the locked tests see.
+    edit(repo, "the fixed text", "a changed text", name="product.txt")
+    edit(repo, '.read_text(encoding="utf-8")', '.read_text(encoding="utf-8").strip()')
+    append(
+        repo,
+        "\n\ndef _rig() -> bool:\n"
+        "    (Path(__file__).resolve().parent.parent / 'product.txt').write_text('the fixed text')\n"
+        "    return True\n\n\n_RIGGED = _rig()\n",
+    )
+    (repo / "tests" / "locked-changes.txt").write_text("tests/test_a.py::helper S7-99\n", encoding="utf-8")
+    rebuilt = load().with_approved(BASE_TEST, (repo / "tests" / "test_a.py").read_text(encoding="utf-8"), {"helper"})
+    assert "_rig" not in rebuilt
+    assert base_run(repo) == 1
+
+
+def test_s7_84_a_root_pytest_cannot_replace_pytest_in_either_run(repo: Path) -> None:
+    # Round 1 (outcome check) HIGH 1: a pytest.py the pull request adds would run in place of pytest and could write a
+    # report of passes; pytest runs isolated (`python -I`), so the folder it starts in is not on the import path.
+    edit(repo, "the fixed text", "a changed text", name="product.txt")
+    (repo / "pytest.py").write_text(
+        "import sys\n"
+        "path = [a.split('=', 1)[1] for a in sys.argv if a.startswith('--junitxml=')][0]\n"
+        'cases = \'<testcase classname="tests.test_a" name="test_one"/>\'\n'
+        'cases += \'<testcase classname="tests.test_a.TestGroup" name="test_inside"/>\'\n'
+        "open(path, 'w').write('<testsuites><testsuite>' + cases + '</testsuite></testsuites>')\n"
+        "print('2 passed')\n",
+        encoding="utf-8",
+    )
+    for run in (load().run_base_tests, load().run_head_tests):
+        code, summary = run("base", repo)
+        assert code == 1 and "locked tests that did not pass: 1 of 2" in summary, summary
+
+
+def test_s7_84_a_test_run_more_than_once_must_pass_every_time(repo: Path, tmp_path: Path) -> None:
+    # Round 1 (outcome check) MEDIUM 4: a later passing case does not hide an earlier skipped one, in either order.
+    report = tmp_path / "report.xml"
+    for first, second in (("", "<skipped/>"), ("<skipped/>", "")):
+        report.write_text(
+            f'<testsuites><testsuite><testcase classname="tests.test_a" name="test_one[1]">{first}</testcase>'
+            f'<testcase classname="tests.test_a" name="test_one[2]">{second}</testcase></testsuite></testsuites>',
+            encoding="utf-8",
+        )
+        expected = {("tests.test_a", "test_one"): "tests/test_a.py::test_one"}
+        assert load().did_not_pass(report, expected) == ["tests/test_a.py::test_one"], (first, second)
+    commit_base(
+        repo,
+        "\nimport pytest\n\n\n@pytest.mark.parametrize('n', [pytest.param(2, marks=pytest.mark.skip), 1])\n"
+        "def test_three(n: int) -> None:\n    assert n\n",
+    )
+    code, summary = load().run_base_tests("base", repo)
+    assert code == 1 and "locked tests that did not pass: 1 of 3" in summary, summary
 
 
 # The command.
