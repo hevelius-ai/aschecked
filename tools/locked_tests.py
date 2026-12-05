@@ -13,13 +13,15 @@ Acceptance tests are locked once agreed: changing one is an owner decision. Two 
    defines nothing (such as a module-level skip), a `pytestmark`, a conftest.py, a pytest settings file other than
    pyproject.toml (pytest.toml, .pytest.toml, pytest.ini, .pytest.ini, tox.ini, setup.cfg), a removed test file and
    changed [tool.pytest] settings.
-   New statements that change which tests pytest collects or what they see are refused too: `__test__`,
-   `pytest_plugins`, a constructor in a locked test class, a fixture inside a locked class, an autouse fixture.
+   New statements in a locked file that change which tests pytest collects or what they see are refused too:
+   `__test__`, `pytest_plugins`, a constructor in a locked test class, a fixture inside a locked class, an autouse
+   fixture. New test files are not read (see the known limit).
 2. Whether every locked test ran and passed: the outcome, not a list of ways to defeat a test. The locked tests are
    listed from BASE's code (each `test*` function and each `test*` method of a `Test*` class in a `test_*.py` or
    `*_test.py` file), and each must appear as passed, with no failure, error or skip, in pytest's JUnit report of two
-   runs. The base run runs BASE's own test files in a fresh git folder holding the pull request's other tracked files
-   but no conftest.py or pytest settings file, so no test file the pull request adds or changes is in it. The head
+   runs. A passed entry means pytest reported a pass (see the known limit). The base run runs BASE's own test files
+   in a fresh git folder holding the pull request's other tracked files but no conftest.py or pytest settings file,
+   so no test file the pull request adds or changes is in it. The head
    run runs the pull request's own copies of those files in its checkout, so an addition that stops a locked test
    from being collected fails in the pull request that adds it. Both run pytest isolated (`python -I`, so no file the
    pull request adds can replace pytest or load before it), with BASE's pyproject.toml as its only settings file, no
@@ -32,10 +34,12 @@ adds it, and must name something locked in BASE. An approved test is left out of
 constant or class is run in its new form (or left out, if removed) inside the base tests, with the new statements it
 uses (directly or through each other) placed just before it, and nothing else changes.
 
-Known limit: code the pull request adds that makes a locked test pass without testing the product (a fixture or other
-code that changes what the test sees) is not an outcome a test report can show. The common forms are refused above, and
-the review reads the rest: for example a new `pytest_generate_tests` that feeds a locked test other values (owner
-decision S7-84 D14, shown by test_s7_84_known_limit_code_that_changes_what_a_locked_test_receives).
+Known limit (owner decisions S7-84 D14, D16 and D18): code loaded into pytest's process can change what a locked test
+sees or forge its result, and no outcome a test report shows can prove otherwise. That covers a plugin a new test file
+loads (test_s7_84_known_limit_a_new_test_file_loads_a_plugin), product code a locked test imports
+(test_s7_84_known_limit_product_code_that_rewrites_pytests_reports) and a new `pytest_generate_tests` that feeds a
+locked test other values (test_s7_84_known_limit_code_that_changes_what_a_locked_test_receives). The common forms in a
+locked file are refused above; every review reads test and product changes for the rest.
 """
 
 import ast
@@ -300,12 +304,16 @@ def helper_for_approval(stmt: ast.stmt, locked: set[str]) -> bool:
 
 def module_reads(source: str) -> set[str]:
     """The names a top-level statement reads from its module, from Python's symbol table: names read at the top level,
-    and names a function or class body reads that are not its own locals or arguments (owner decision S7-84 D17A)."""
+    names a function body reads that are not its own locals or arguments (owner decision S7-84 D17A), and every name a
+    class body reads, since a class body reads the module's name until it assigns its own (`FILE = FILE`)."""
     names: set[str] = set()
 
     def walk(table: symtable.SymbolTable) -> None:
-        top = table.get_type() == "module"  # a string in Python 3.12, a string enum from 3.13
-        names.update(s.get_name() for s in table.get_symbols() if (s.is_referenced() if top else s.is_global()))
+        kind = table.get_type()  # a string in Python 3.12, a string enum from 3.13
+        reads_module = kind in ("module", "class")
+        names.update(
+            s.get_name() for s in table.get_symbols() if (s.is_referenced() if reads_module else s.is_global())
+        )
         for child in table.get_children():
             walk(child)
 

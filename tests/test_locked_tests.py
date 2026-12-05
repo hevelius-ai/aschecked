@@ -577,6 +577,23 @@ def test_s7_84_known_limit_product_code_that_rewrites_pytests_reports(repo: Path
     assert load().run_base_tests("base", repo)[0] == 0
 
 
+def test_s7_84_a_class_body_reads_the_module_name_it_then_assigns() -> None:
+    # Outcome check round 3 MEDIUM 3: `FILE = FILE` in a class body reads the module's FILE.
+    source = "class Helper:\n    FILE = FILE\n\n    def path(self):\n        return ROOT / self.FILE\n"
+    assert {"FILE", "ROOT"} <= load().module_reads(source)
+
+
+def test_s7_84_known_limit_a_new_test_file_loads_a_plugin(repo: Path) -> None:
+    # Owner decision S7-84 D18A (5 Dec 2026): a stated known limit. A new test file is not read, so a `pytest_plugins`
+    # line in it passes the check; the plugin it loads runs in pytest's process from the next pull request on. Every
+    # review reads new test files for it. If this test starts failing, the limit has closed: update the docstring.
+    (repo / "tests" / "test_shared.py").write_text(
+        "pytest_plugins = ['shared_hooks']\n\n\ndef test_shared_loads() -> None:\n    assert True\n", encoding="utf-8"
+    )
+    (repo / "tests" / "shared_hooks.py").write_text("import pytest\n", encoding="utf-8")
+    assert found(repo) == []
+
+
 def test_s7_84_the_head_run_writes_no_bytecode_into_the_checkout(repo: Path) -> None:
     # Outcome check round 2 MEDIUM 3: `-I` ignores PYTHONDONTWRITEBYTECODE, so the runs say so with `-B` instead.
     assert head_run(repo)[0] == 0
