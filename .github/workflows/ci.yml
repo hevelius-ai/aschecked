@@ -19,6 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -35,6 +36,16 @@ jobs:
         run: python -m pytest --cov=tools --cov-branch --cov-report=term-missing --cov-fail-under=100
       - name: Release check (rebuild the paste file, fail on any difference)
         run: python tools/join.py --check
+      - name: Locked tests unchanged (on pull requests, the base branch's checker and tests)
+        shell: bash
+        run: |
+          if [ -z "$GITHUB_BASE_REF" ]; then echo "locked tests: not a pull request"; exit 0; fi
+          checker=tools/locked_tests.py
+          if git cat-file -e "origin/$GITHUB_BASE_REF:tools/locked_tests.py" 2>/dev/null; then
+            git show "origin/$GITHUB_BASE_REF:tools/locked_tests.py" > "$RUNNER_TEMP/locked_tests.py"
+            checker="$RUNNER_TEMP/locked_tests.py"
+          fi
+          python "$checker" "origin/$GITHUB_BASE_REF"
 
   history:
     name: history check (gitleaks, redacted)
